@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic phase of an Terms Drift Monitor run.
+"""Deterministic phase of a Terms Drift Monitor run.
 
 Does everything in the run methodology that needs no judgment, for every
 active watch, in one process:
