@@ -1,0 +1,6 @@
+# Headless-browser fetching for watches with `document.fetch: rendered`.
+# The Playwright version pins the Chromium build; it is recorded in each
+# snapshot's meta (`renderer`), so bumping it re-baselines rendered watches
+# instead of alerting. Install with:
+#   pip install -r requirements-render.txt && playwright install --with-deps chromium
+playwright==1.65.3

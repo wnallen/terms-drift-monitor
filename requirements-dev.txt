@@ -1,0 +1,8 @@
+# Developer / CI tooling. Runtime deps are in requirements.txt.
+# pypdf is pinned to the SAME version the run skill installs in the agent
+# sandbox (see .claude/skills/amendment-monitor-run/SKILL.md) so the PDF test
+# exercises the extractor that production snapshots are built with.
+pypdf==7.2.0
+ruff==0.17.6
+mypy==2.4.1
+types-PyYAML>=6.0.12.20261122

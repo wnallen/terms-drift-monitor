@@ -1,0 +1,23 @@
+# Managed Agents environment — applied by scripts/setup.py.
+#
+# Deny-by-default egress, and the list is short on purpose: the reviewing agent
+# fetches nothing. Counterparty pages are fetched by the model-free daily
+# workflow (.github/workflows/daily-check.yml), so no counterparty host ever
+# needs to be reachable from a session that has a model in it — and adding a
+# watch never requires re-running setup.py.
+#
+# - github.com / api.github.com cover git push and issue filing (routed through
+#   Anthropic's git proxy, which injects the PAT at egress).
+# - allow_package_managers permits `pip install pyyaml` for scripts/check.py.
+#
+# If a manual run shows git push failing under limited networking, see
+# docs/hardening.md § Egress.
+name: amendment-monitor-env
+config:
+  type: cloud
+  networking:
+    type: limited
+    allow_package_managers: true
+    allowed_hosts:
+      - github.com
+      - api.github.com

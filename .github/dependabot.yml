@@ -1,0 +1,25 @@
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+    labels: [dependencies]
+    groups:
+      # Routine tooling bumps land as one PR. Two are excluded on purpose, because
+      # bumping either changes extracted text and re-baselines watches — review
+      # those PRs individually, don't auto-merge:
+      #   pypdf       PDF extraction (single pin: requirements-dev.txt)
+      #   playwright  pins the Chromium build used for `fetch: rendered` watches
+      python-tooling:
+        patterns: ["*"]
+        exclude-patterns: ["pypdf", "playwright"]
+        update-types: ["minor", "patch"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    labels: [dependencies]
+    groups:
+      github-actions:
+        patterns: ["*"]

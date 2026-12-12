@@ -1,0 +1,165 @@
+# Hardening guide
+
+The monitor ingests untrusted third-party content (counterparty legal pages) and
+ends by pushing to this repository and messaging people. The controls below assume
+that content is hostile until proven boring, and are arranged so that **no single
+process both touches a hostile page and holds a credential or a model.**
+
+## The three compartments
+
+| Compartment | Touches hostile pages? | Holds credentials? | Has a model? |
+|---|---|---|---|
+| `daily-check` → **check** job | **Yes** — curl, and a headless browser for `fetch: rendered` watches | No write token, no secrets (`permissions: contents: read`, `persist-credentials: false`) | No |
+| `daily-check` → **publish** job | No — only the check job's output files, through `scripts/publish.py` | `GITHUB_TOKEN` (contents: write), notification secrets, `ANTHROPIC_API_KEY` | No |
+| **Reviewing agent** (Managed Agents session) | Only as committed text: snapshots, diffs, changelog captures | Machine-account PAT injected at egress by Anthropic's git proxy, never present in the sandbox | **Yes** |
+
+## What is enforced
+
+| Layer | Control |
+|---|---|
+| Fetch isolation | Pages are fetched in a job with nothing to steal and nothing to push with. A browser exploit or a parser bug lands in a throwaway runner. |
+| The publish gate | `scripts/publish.py adopt` copies from the check job **only** `snapshots/<id>/<ts>.md|.meta.json`, `alerts/<id>/<ts>/diff.md|changelog.md` and `runs/pending/<ts>.json`, for watch ids that exist in the register. It refuses symlinks, oversized files, anything else (a script, a workflow), and any overwrite of an existing snapshot; it validates the queued work list field by field (known ids, expected statuses, paths inside the watch's own records, no unknown keys, notes only from the checker's fixed sentences, a capped one-line error) and then **rebuilds** it — register fields, the "last seen unchanged" time and the whole clock table are re-derived in the publish job from the register, the notice log and the committed state, so a compromised fetch job cannot move a deadline later or hand the agent free text; and it merges only the checker-owned fields of the state file — alert bookkeeping can never be forged from the fetch side. Any refusal fails the workflow and raises the failure notice: treat it as a security event. |
+| Agent egress | `limited` deny-by-default networking with `allowed_hosts` = github.com and api.github.com only. `web_fetch` and `web_search` are disabled. The agent cannot reach a counterparty site or anywhere a hostile page might tell it to send data. |
+| Tool permissions | The agent toolset runs with `permission_policy: always_allow`: a triggered session has no client attached, so an approval pause would stall it. Compensating controls: no web egress, the per-run budget, the write-lane rules, and the tripwire below. |
+| Determinism | Normalization, hashing, diffing and deadline arithmetic are scripts with tests. The model cannot "re-normalize" its way into a fake diff or reason its way to a later deadline: it receives the dates and may only move one earlier on quoted evidence. |
+| Work-list hygiene | The work list carries register fields, statuses, hashes, paths and the monitor's own timestamps — never page text. Page text reaches the model only inside files it is told to treat as data. |
+| Notifications | Slack/email messages are built from the register and the monitor's own records; page text is never included (at most a link to the diff). The classified alert forwards only the issue **title**, which the skill requires be built from register fields. Slack markup is escaped. |
+| Intake | One stated exception to the compartments: when a watch is submitted, the intake job (which holds a write token) makes a single plain GET of the submitted URL and parses it with Python's standard HTML parser to report whether the page is readable — no browser, no PDF parser, html only. The forms are processed only for issues opened by repository collaborators, values are validated and written through a YAML serializer (never pasted into the file), the whole register is re-linted, and the result is a pull request a human merges. Issue text is passed to scripts through environment variables and files, never interpolated into shell. |
+| The Docket | `scripts/dashboard.py` reads the same committed files in a job with `contents: read` and no secrets, and no model. Snapshot text, analyses and run reports are embedded as JSON with `<`, `>` and `&` escaped, so page text cannot close the data block; the page builds its DOM with text nodes only, accepts only `https:` links, and ships a Content-Security-Policy of `default-src 'none'` — a watched page cannot make it run, load or send anything. The calendar feed is built from register fields and the monitor's own dates. Publishing to Pages is opt-in (`DASHBOARD_PAGES`) because a Pages site is usually public: see the README. |
+| Drive delivery | Opt-in (`DOCKET_DRIVE`). `scripts/deliver.py` runs in its own `deliver` job, after `build` and apart from it: it never fetches a page, has no repository write access and installs no packages. **No credential is stored.** GitHub issues the job a short-lived OIDC token; Entra / Google exchange it for a drive token only when the token's subject is this repository's default branch, so a run from another branch or a fork is refused by the identity provider, not by a check in this repository. The drive-side grant is one SharePoint site (`Sites.Selected`) or one shared-drive folder. The script uploads two fixed file names, refuses an `index.html` that is not a built Docket, contacts only the identity and drive hosts it lists, over https, and follows no redirects; errors print the provider's error code, never a token. |
+| Spend | Hard dollar budget per agent session ($15 default). Quiet days start no session at all. |
+| Instructions | Agent system prompt + skill declare fetched content untrusted-data-only and confine writes to `alerts/`, `runs/` and the alert lists in `watch-state.json`. Useful, but prompts are not a security boundary — hence the next section. |
+| Tripwire | `.github/workflows/protected-paths-guard.yml` opens a security issue and fails the push check when a monitor-attributed commit touches anything outside the write lane (an allowlist, so a new top-level file trips it too). When it trips it also posts to Slack / email itself, with fixed text and without checking out the repository (the issue alone would not: events raised with the workflow token start no other workflow). Detection only: commit authorship is spoofable. (Pushes made with the workflow's own `GITHUB_TOKEN` do not trigger other workflows, so the tripwire covers the agent's PAT pushes — which is where the model is.) |
+| Code gate | `.github/workflows/ci.yml` runs the register lint, tests, ruff and mypy on every push; the daily check and the agent both use the default branch, so this is what keeps a broken normalizer out of production. |
+| Supply chain | Actions are pinned by commit SHA; jobs that hold a token or secrets install from hash-locked files (`requirements-lock.txt`, `requirements-yaml-lock.txt`) with `pip --require-hashes`, and run inline Python with `-I` so the repository root is never an import path; `pypdf` and `playwright` are pinned because a bump changes extracted text (and re-baselines watches); Dependabot proposes updates, with those two excluded from grouped auto-bumps. |
+
+## The agent's write path
+
+The agent's token can push to the default branch — the same branch each session mounts,
+and the branch whose `scripts/` the publish job runs with the repository's secrets.
+Injected instructions that survive to a push could rewrite those scripts. Four controls
+stand in the way; `python scripts/setup.py --verify` reports which are in place, and
+`setup.py` refuses to provision an agent whose token fails the first.
+
+| Control | Needs | What it does |
+|---|---|---|
+| **Machine account** | A separate GitHub user with Write access; the agent's token issued from it (Contents R/W + Issues R/W only — no Workflows, Pull requests or Administration) | Makes the agent's pushes attributable to a server-verified identity. Without Workflows permission the token cannot change any file under `.github/workflows/`. |
+| **`MONITOR_ACTORS`** | Repository variable naming that account (`setup.py --harden` sets it) | The tripwire keys on the verified pusher instead of spoofable commit metadata; the publish hold ignores a SECURITY issue the account closed itself; the intake job will not run for it. |
+| **Tripwire + publish hold** | Nothing — ships in the workflows | A push by the monitor that touches anything outside the lane opens a `SECURITY:` issue and posts to Slack / email. While that issue is open, the publish job stops before running any repository code. Close the issue once you have reviewed the push. |
+| **Push ruleset** | A plan that offers push rulesets (see below); `setup.py --harden` applies `agent/ruleset.json` | GitHub itself rejects a push from the machine account that touches a path outside the lane. |
+
+Notifications that must get out — the tripwire's, the failure alarm and the classified
+alert — are sent by `.github/workflows/send-notice.yml`, which checks out nothing and
+runs no repository code. After this, the only job that runs `scripts/` with secrets is
+`publish`, and it checks for a hold first.
+
+### Standard setup (~10 minutes, once per repository)
+
+1. **Create a machine account** (e.g. `yourorg-amendment-bot`; one account can serve
+   every monitor repository you run) and invite it as a collaborator with **Write**.
+2. From that account, issue a fine-grained PAT for this repository only: Contents R/W,
+   Issues R/W, nothing else.
+3. With an admin's token as well, run:
+
+   ```bash
+   export GITHUB_PAT=github_pat_...          # the machine account's
+   export GITHUB_ADMIN_TOKEN=github_pat_...  # yours: Administration R/W, Variables R/W
+   python scripts/setup.py --harden
+   python scripts/setup.py                   # provisions; refuses if the checks fail
+   ```
+
+`--harden` sets `MONITOR_ACTORS` and applies the ruleset. Where GitHub refuses the
+ruleset it says so and carries on: the other three controls do not depend on it.
+
+### Strict mode: when no machine account is configured
+
+If `MONITOR_ACTORS` is empty and an agent is deployed (`config/anthropic.json` exists),
+the agent is pushing as a person and cannot be told apart from them. The tripwire then
+flags **every** direct push to the default branch that changes files outside the lane,
+unless the commit came through a merged pull request. If you pushed it yourself, close
+the issue. This is deliberately noisy: it is the price of not having the machine
+account, and it stops once `MONITOR_ACTORS` is set. Note that without a machine account
+the agent can also close the issue (it has Issues write), so strict mode is detection
+with a notice, not a hold you can rely on.
+
+### The push ruleset
+
+`agent/ruleset.json` restricts every tracked path outside the lane. Its bypass list is
+the repository Admin and Maintain roles and the GitHub Actions app (which commits
+`snapshots/`), so people who merge pull requests need Maintain or Admin and the machine
+account must have Write only. The list is a denylist: a *new* top-level file is not
+covered, which is why no workflow imports from the repository root and the tripwire
+flags everything outside the lane.
+
+Availability: GitHub offers push rulesets (file path restrictions) for private and
+internal repositories on paid organization plans. A private repository on a free
+personal plan is refused ("Upgrade to GitHub Pro…") — `--harden` reports that. If your
+monitors live in one organization on Enterprise, a single organization-level ruleset
+targeting them covers every repository with no per-repository step; `--verify` counts
+it. The role and app ids in the bypass list are GitHub's built-in ones; check the
+ruleset's bypass list in the UI after the first `--harden`.
+
+### What remains
+
+- The tripwire runs after the push. A session that pushed a changed script and then
+  triggered the publish job within the same minute could outrun it; the daily and weekly
+  schedules are hours apart, and the ruleset closes this where available.
+- The intake job runs `scripts/intake.py` with a token that can open pull requests (it
+  holds no secrets). It ignores the machine account, and nothing it produces takes
+  effect without a human merge.
+
+## Secrets
+
+All live in *Settings → Secrets and variables → Actions* and are read only by the
+publish job and by `send-notice.yml` (the tripwire's notice, the failure alarm and the
+classified alert, none of which run repository code) — never by the job that fetches pages.
+
+- `ANTHROPIC_API_KEY` — used only to start a review session (`scripts/run_now.py`).
+  Scope the key to a workspace that holds just this agent.
+- `SLACK_WEBHOOK_URL` — an incoming-webhook URL can post to one channel and nothing
+  else, which is the right amount of power for an alert channel.
+- `SMTP_*`, `ALERT_EMAIL_*` — use an app password or a send-only credential.
+
+Delivering the Docket to a drive adds **no secret**. The `DOCKET_*` values are
+repository *variables* (tenant, application, site and folder identifiers), useless
+without an identity token GitHub issues only to this repository's workflows. What to
+guard instead is the trust on the other side: the federated credential (Entra) or
+the provider's attribute condition (Google) must name this repository **and** its
+default branch. A subject that names only the repository would let a workflow on any
+branch write to the drive. On Google, also pin the numeric `repository_id` and
+`repository_owner_id` (names can be re-registered; ids cannot).
+
+Because that trust follows the default branch, anything that can push there can change
+`scripts/deliver.py` and write to the drive. Put the push ruleset described above in place
+**before** setting `DOCKET_DRIVE`.
+
+Once delivered, the page lives in the drive: its sharing settings, retention and
+version history are that drive's, not this repository's. The page carries the
+register and the text of every watched document.
+
+## Egress
+
+If a manual run (`python scripts/run_now.py`) shows `git push` or issue-filing
+failing under `limited` networking, the git proxy route isn't covered by the current
+allowlist in your project's configuration — temporarily set
+`agent/environment.yaml` networking back to `type: unrestricted`, re-run setup,
+and verify; then re-tighten and confirm which host was missing. Keep
+`allow_package_managers: true` (the session installs `pyyaml` for `scripts/check.py`).
+
+## Residual risks, stated plainly
+
+- **Text the normalizer drops is not monitored.** `<aside>`, `<form>`, `<label>`,
+  `<button>`, `<nav>` and similar are treated as page furniture. An element left
+  unclosed no longer swallows what follows (its text is kept), and text dropped inside
+  the document region is counted in each snapshot's meta (`dropped_region_chars`) and
+  flagged in the work list and on the Docket when it is large — but a short term placed
+  inside such an element is still not hashed. Point `document.selector` at the element
+  that holds the terms.
+
+- **Classification is a model judgment.** A material change could be classified
+  cosmetic. That is why the heads-up fires on *every* detected change before any
+  model sees it, with the deadlines, and why every diff is committed for review.
+- **A page the monitor cannot read is not monitored.** Blocks, logins and consent
+  walls surface as failures (watch-health alert, digest), never as "no change".
+- **Issue bodies quote counterparty text.** If any downstream automation reads
+  `amendment-alert` issues, treat their content as untrusted data.

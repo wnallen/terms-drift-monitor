@@ -1,0 +1,82 @@
+# Sends one short, fixed-shape message to Slack and/or email. Called by the jobs
+# whose message must go out even if the repository's own scripts cannot be
+# trusted: the tripwire, the failure alarm and the classified-alert forwarder.
+#
+# It checks out NOTHING and runs no repository code. The reviewing agent's token
+# can push to scripts/ but cannot change a workflow file, so the code that holds
+# the notification secrets here is code only a human with workflow access wrote.
+# Inputs arrive as environment variables, never interpolated into the script.
+name: send-notice
+on:
+  workflow_call:
+    inputs:
+      subject:
+        type: string
+        required: true
+      body:
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Send to Slack / email
+        env:
+          SUBJECT: ${{ inputs.subject }}
+          BODY: ${{ inputs.body }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          ALERT_EMAIL_FROM: ${{ secrets.ALERT_EMAIL_FROM }}
+          ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
+        run: |
+          python3 -I - <<'PY'
+          import json, os, smtplib, ssl, sys, urllib.request
+          from email.message import EmailMessage
+
+          env = os.environ.get
+          footer = "Draft for attorney review — not legal advice. Detection by the monitor is not contractual notice."
+          subject = " ".join(env("SUBJECT", "").split())[:300] or "Amendment Monitor"
+          lines = [" ".join(x.split())[:1000] for x in env("BODY", "").splitlines() if x.strip()][:40]
+          failed = sent = 0
+          if env("SLACK_WEBHOOK_URL"):
+              try:
+                  esc = lambda t: t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                  text = f"*{esc(subject)}*\n" + "\n".join(esc(x) for x in lines) + f"\n_{footer}_"
+                  req = urllib.request.Request(
+                      env("SLACK_WEBHOOK_URL"),
+                      data=json.dumps({"text": text}).encode("utf-8"),
+                      headers={"Content-Type": "application/json"},
+                  )
+                  urllib.request.urlopen(req, timeout=30).read()
+                  sent += 1
+              except Exception as e:
+                  failed += 1
+                  print(f"slack delivery failed: {type(e).__name__}", file=sys.stderr)
+          if all(env(k) for k in ("SMTP_HOST", "ALERT_EMAIL_FROM", "ALERT_EMAIL_TO")):
+              try:
+                  msg = EmailMessage()
+                  msg["Subject"], msg["From"] = subject, env("ALERT_EMAIL_FROM")
+                  msg["To"] = ", ".join(a.strip() for a in env("ALERT_EMAIL_TO").split(",") if a.strip())
+                  msg.set_content("\n".join(lines) + f"\n\n{footer}\n")
+                  with smtplib.SMTP(env("SMTP_HOST"), int(env("SMTP_PORT") or 587), timeout=30) as smtp:
+                      # The default STARTTLS context verifies nothing; the login must not go to an impostor.
+                      smtp.starttls(context=ssl.create_default_context())
+                      if env("SMTP_USERNAME"):
+                          smtp.login(env("SMTP_USERNAME"), env("SMTP_PASSWORD", ""))
+                      smtp.send_message(msg)
+                  sent += 1
+              except Exception as e:
+                  failed += 1
+                  print(f"email delivery failed: {type(e).__name__}", file=sys.stderr)
+          if not sent and not failed:
+              print(subject + "\n" + "\n".join(lines))
+              print("\n(no channel configured — set SLACK_WEBHOOK_URL or the SMTP_* secrets)", file=sys.stderr)
+          sys.exit(1 if failed else 0)
+          PY

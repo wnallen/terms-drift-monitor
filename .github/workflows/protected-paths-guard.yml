@@ -1,0 +1,170 @@
+# Tripwire: opens a security issue, and says so on Slack / email, when the
+# monitor's account or identity pushes anything outside its lane (snapshots/,
+# alerts/, runs/, and register/watch-state.json).
+#
+# Who "the monitor" is, strongest first:
+#   1. The pusher is listed in the repository variable MONITOR_ACTORS (the
+#      machine account that owns the agent's token; `python scripts/setup.py
+#      --harden` sets it). The pusher is server-verified and cannot be spoofed.
+#   2. The commit author email is the monitor's. Spoofable, kept as a backstop.
+#   3. STRICT MODE — MONITOR_ACTORS is empty and an agent is deployed
+#      (config/anthropic.json exists): the agent then pushes as a human's own
+#      account and cannot be told apart from them, so EVERY direct push to the
+#      default branch that changes files outside the lane is flagged unless the
+#      commit arrived through a merged pull request. Set up the machine account
+#      to leave strict mode.
+#
+# An open SECURITY issue also puts the daily publish job on hold (see
+# daily-check.yml): close it once you have reviewed the push.
+#
+# This is DETECTION. Server-side enforcement is a push ruleset where the plan
+# offers one: see docs/hardening.md.
+#
+# The push webhook payload lists at most 20 commits, so the check walks the
+# full before..after range through the API instead of trusting the payload.
+# The notice is sent by send-notice.yml, which runs no repository code — the
+# push being reported may have rewritten scripts/notify.py. (The issue alone
+# would not notify: events raised with the workflow token start no workflow.)
+name: protected-paths-guard
+on:
+  push:
+
+permissions: {}
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    outputs:
+      tripped: ${{ steps.guard.outputs.tripped }}
+      commits: ${{ steps.guard.outputs.commits }}
+      mode: ${{ steps.guard.outputs.mode }}
+    steps:
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        id: guard
+        env:
+          MONITOR_ACTORS: ${{ vars.MONITOR_ACTORS }}
+        with:
+          script: |
+            // The monitor's whole write lane. Anything else is flagged — an allowlist, so a
+            // new file nobody thought to protect (a root-level json.py, say) trips it too.
+            const LANE = ['snapshots/', 'alerts/', 'runs/', 'register/watch-state.json'];
+            const MONITOR_EMAIL = 'amendment-monitor@users.noreply.github.com';
+            const ACTORS = (process.env.MONITOR_ACTORS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+
+            const { owner, repo } = context.repo;
+            const pusher = (context.payload.pusher?.name || context.actor || '').toLowerCase();
+            const pusherIsMonitor = ACTORS.includes(pusher);
+            const before = context.payload.before;
+            const after = context.payload.after;
+            const EMPTY = '0000000000000000000000000000000000000000';
+            const defaultBranch = context.payload.repository?.default_branch;
+            const onDefault = context.ref === `refs/heads/${defaultBranch}`;
+
+            // Strict mode only where an agent is actually deployed, judged from the tree BEFORE
+            // this push so the push itself cannot switch it off.
+            let strict = false;
+            if (!ACTORS.length && onDefault && before && before !== EMPTY && !context.payload.deleted) {
+              try {
+                await github.rest.repos.getContent({ owner, repo, path: 'config/anthropic.json', ref: before });
+                strict = true;
+              } catch (e) {
+                if (e.status !== 404) throw e;
+              }
+            }
+
+            // Enumerate every commit in the push (the API caps compare at 250
+            // commits; a monitor run pushes one).
+            let shas = [];
+            if (before && before !== EMPTY && !context.payload.deleted) {
+              try {
+                for (let page = 1; page <= 5; page++) {
+                  const { data } = await github.rest.repos.compareCommitsWithBasehead({
+                    owner, repo, basehead: `${before}...${after}`, per_page: 100, page,
+                  });
+                  shas.push(...(data.commits || []).map(c => c.sha));
+                  if (!data.commits || data.commits.length < 100) break;
+                }
+              } catch (e) {
+                core.warning(`compare failed (${e.message}); falling back to payload commits`);
+                shas = [];
+              }
+            }
+            if (!shas.length) shas = (context.payload.commits || []).map(c => c.id);
+
+            const hits = [];
+            let direct = 0;
+            for (const sha of shas) {
+              // getCommit paginates its `files` list; keep reading while pages are full.
+              let files = [], commit = null;
+              for (let page = 1; page <= 10; page++) {
+                const { data } = await github.rest.repos.getCommit({ owner, repo, ref: sha, page, per_page: 100 });
+                commit = commit ?? data;
+                files.push(...(data.files || []));
+                if (!data.files || data.files.length < 100) break;
+              }
+              const email = commit.commit?.author?.email || '';
+              const fromMonitor = email === MONITOR_EMAIL || pusherIsMonitor;
+              if (!fromMonitor && !strict) continue;
+              const paths = files.flatMap(f => [f.filename, f.previous_filename].filter(Boolean));
+              const bad = paths.filter(f => !LANE.some(p => (p.endsWith('/') ? f.startsWith(p) : f === p)));
+              if (!bad.length) continue;
+              if (!fromMonitor) {
+                // Strict mode: a commit that came in through a merged pull request was reviewed by a human.
+                const { data: prs } = await github.rest.repos.listPullRequestsAssociatedWithCommit({ owner, repo, commit_sha: sha });
+                if (prs.some(p => p.merged_at && p.base?.ref === defaultBranch)) continue;
+                direct++;
+              }
+              hits.push({ sha, files: [...new Set(bad)] });
+            }
+            if (!hits.length) return;
+
+            const onlyDirect = direct === hits.length;
+            const lines = hits.map(h => `- \`${h.sha.slice(0, 12)}\`: ${h.files.map(f => '`' + f + '`').join(', ')}`);
+            const intro = onlyDirect
+              ? [
+                  'A direct push to the default branch changed files outside the monitor\'s write lane, and it did not come through a merged pull request.',
+                  'No machine account is configured (the repository variable `MONITOR_ACTORS` is empty), so the reviewing agent pushes as a person\'s own account and this push cannot be told apart from one made by the agent.',
+                  '**If you made this push yourself, close this issue.** To stop these, give the agent its own account: `python scripts/setup.py --harden` (docs/hardening.md).',
+                ]
+              : [
+                  'A commit attributed to the Amendment Monitor agent modified paths outside its write lane.',
+                  'This may indicate prompt injection from a watched document. Review and revert before the next scheduled run mounts these files.',
+                ];
+            await github.rest.issues.create({
+              owner, repo,
+              title: onlyDirect
+                ? 'SECURITY: direct push changed files outside the monitor\'s lane'
+                : 'SECURITY: monitor commit modified paths outside its lane',
+              labels: ['amendment-alert', 'security'],
+              body: [
+                ...intro,
+                '',
+                ...lines,
+                '',
+                `Push: ${context.payload.compare}`,
+                '',
+                'While this issue is open the daily check does not publish or notify (its scripts may have been changed). Close it once the push is reviewed.',
+              ].join('\n'),
+            });
+            core.setOutput('tripped', 'true');
+            core.setOutput('commits', String(hits.length));
+            core.setOutput('mode', onlyDirect ? 'direct' : 'monitor');
+            core.setFailed(`${hits.length} commit(s) touched paths outside the lane`);
+
+  notify:
+    needs: guard
+    if: ${{ always() && needs.guard.outputs.tripped == 'true' }}
+    uses: ./.github/workflows/send-notice.yml
+    with:
+      subject: "SECURITY — Amendment Monitor: files outside the monitor's lane were changed (${{ github.repository }})"
+      body: |
+        ${{ needs.guard.outputs.commits }} commit(s) changed files outside snapshots/, alerts/, runs/ and register/watch-state.json${{ needs.guard.outputs.mode == 'direct' && ' in a direct push that did not come through a pull request. If you made that push yourself, close the SECURITY issue.' || ', attributed to the monitor. This may be prompt injection from a watched document.' }}
+        Review the push before the next daily check: ${{ github.event.compare }}
+        Until the SECURITY issue is closed the daily check does not publish or notify.
+        Details: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    secrets: inherit

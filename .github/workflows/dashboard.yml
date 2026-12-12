@@ -1,0 +1,146 @@
+# Builds the Docket: one self-contained page over the register, snapshots, alerts and
+# run reports (scripts/dashboard.py). No model, no secrets, no network at build time.
+#
+# Every run attaches the page to the workflow run ("docket" artifact: download, unzip,
+# open index.html). It is published to GitHub Pages only if you opt in by setting the
+# repository variable DASHBOARD_PAGES to "true" (Settings -> Secrets and variables ->
+# Actions -> Variables) and choosing "GitHub Actions" as the Pages source.
+#
+# READ BEFORE OPTING IN: on most plans a Pages site is PUBLIC even when the repository
+# is private. The page shows the register (agreements, owners, renewal dates) and the
+# text of every watched document. See README, "The Docket".
+#
+# It is delivered to a firm drive (SharePoint / OneDrive, Google Drive) only if you opt
+# in by setting the repository variable DOCKET_DRIVE (scripts/deliver.py). That job holds
+# no stored credential: GitHub issues it a short-lived identity token, and the drive's
+# identity provider accepts that token only for this repository's default branch. The
+# `build` job above it stays without secrets. See docs/setup-checklist.md, step 5.
+#
+# Triggers: the daily check finishing (its own commits do not fire `push`), any push
+# that changes what the page shows (the reviewing agent, a merged form), or by hand.
+name: dashboard
+on:
+  workflow_run:
+    workflows: [daily-check]
+    types: [completed]
+  push:
+    paths:
+      - "register/**"
+      - "snapshots/**"
+      - "alerts/**"
+      - "runs/**"
+      - "scripts/dashboard.py"
+      - "scripts/dashboard/**"
+      - "scripts/clocks.py"
+      - "scripts/deliver.py"
+      - ".github/workflows/dashboard.yml"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: dashboard
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.event_name != 'push' || github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      # No secrets here, but what this job builds is what `deliver` puts in the drive: hash-verified only.
+      - run: pip install --require-hashes -r requirements-yaml-lock.txt
+      - name: Build the page and the calendar feed
+        env:
+          DASHBOARD_BRANCH: ${{ github.event.repository.default_branch }}
+        run: python scripts/dashboard.py --out "$RUNNER_TEMP/site" --summary >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: docket
+          path: ${{ runner.temp }}/site
+          retention-days: 14
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        if: vars.DASHBOARD_PAGES == 'true'
+        with:
+          path: ${{ runner.temp }}/site
+
+  deliver:
+    needs: build
+    # The ref test only keeps a run from another branch tidy (skipped, not failed). What
+    # actually stops one is the federated credential, which names the default branch.
+    if: vars.DOCKET_DRIVE != '' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: scripts/deliver.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: docket
+          path: ${{ runner.temp }}/site
+      - name: Ask GitHub for a short-lived identity token per drive
+        id: oidc
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          DOCKET_DRIVE: ${{ vars.DOCKET_DRIVE }}
+          DOCKET_GD_PROVIDER: ${{ vars.DOCKET_GD_PROVIDER }}
+        with:
+          script: |
+            const drives = (process.env.DOCKET_DRIVE || '').split(',').map((d) => d.trim().toLowerCase());
+            const issue = async (name, audience) => {
+              const token = await core.getIDToken(audience);
+              core.setSecret(token);
+              core.setOutput(name, token);
+            };
+            if (drives.includes('sharepoint')) await issue('sharepoint', 'api://AzureADTokenExchange');
+            if (drives.includes('gdrive')) {
+              const provider = (process.env.DOCKET_GD_PROVIDER || '').trim().replace(/^\/\/iam\.googleapis\.com\//, '');
+              await issue('gdrive', 'https://iam.googleapis.com/' + provider);
+            }
+      - name: Deliver the page to the drive
+        env:
+          DOCKET_DRIVE: ${{ vars.DOCKET_DRIVE }}
+          DOCKET_SP_TENANT_ID: ${{ vars.DOCKET_SP_TENANT_ID }}
+          DOCKET_SP_CLIENT_ID: ${{ vars.DOCKET_SP_CLIENT_ID }}
+          DOCKET_SP_SITE: ${{ vars.DOCKET_SP_SITE }}
+          DOCKET_SP_FOLDER: ${{ vars.DOCKET_SP_FOLDER }}
+          DOCKET_SP_ASSERTION: ${{ steps.oidc.outputs.sharepoint }}
+          DOCKET_GD_PROVIDER: ${{ vars.DOCKET_GD_PROVIDER }}
+          DOCKET_GD_SERVICE_ACCOUNT: ${{ vars.DOCKET_GD_SERVICE_ACCOUNT }}
+          DOCKET_GD_FOLDER_ID: ${{ vars.DOCKET_GD_FOLDER_ID }}
+          DOCKET_GD_ASSERTION: ${{ steps.oidc.outputs.gdrive }}
+        run: python scripts/deliver.py --site "$RUNNER_TEMP/site" >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    needs: build
+    if: vars.DASHBOARD_PAGES == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

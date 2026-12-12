@@ -1,0 +1,15 @@
+# Vendor notice log — HUMAN-OWNED. One entry per formal notice of a change that a
+# counterparty sent you (email, portal message, letter). Used only for deadline
+# arithmetic: a right whose window `runs_from: notice` is dated from the
+# `received` date logged here instead of from a guess.
+#
+# Add entries with the "Log a vendor notice" issue form, or by hand:
+#
+#   - watch: acmecloud-dpa          # watch id from watch-register.yaml
+#     received: 2026-11-02          # date the notice reached you
+#     channel: email                # email | portal | post | in_product | other
+#     summary: Adding Snowflake as a subprocessor from 1 Dec   # optional, for humans
+
+version: 1
+
+notices: []

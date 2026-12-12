@@ -1,0 +1,79 @@
+# The no-code front door. A collaborator fills in the "Watch a document" or
+# "Log a vendor notice" issue form; this turns it into a pull request against
+# the register (scripts/intake.py) and replies on the issue. Nothing takes
+# effect until a human merges that pull request.
+#
+# One-time repository setting: Settings -> Actions -> General -> "Allow GitHub
+# Actions to create and approve pull requests".
+name: intake
+on:
+  issues:
+    types: [opened, edited]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: intake-${{ github.event.issue.number }}
+  cancel-in-progress: true
+
+jobs:
+  intake:
+    # Only people who already have access to the repository can change what is watched —
+    # and never the monitor's own machine account (repository variable MONITOR_ACTORS),
+    # which is a collaborator too: the agent must not be able to start this job.
+    if: >-
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.issue.author_association)
+      && !contains(format(',{0},', vars.MONITOR_ACTORS), format(',{0},', github.event.issue.user.login))
+      && github.event.issue.state == 'open'
+      && (contains(github.event.issue.labels.*.name, 'watch-request')
+          || contains(github.event.issue.labels.*.name, 'vendor-notice')
+          || startsWith(github.event.issue.title, '[Watch]')
+          || startsWith(github.event.issue.title, '[Notice]'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      # This job holds a write token: PyYAML is hash-verified; pypdf keeps its single exact pin.
+      - run: |
+          pip install --require-hashes -r requirements-yaml-lock.txt
+          pip install --no-deps "$(grep -E '^pypdf==' requirements-dev.txt)"
+      - name: Turn the form into a pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_LABELS: ${{ join(github.event.issue.labels.*.name, ',') }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/out"; mkdir -p "$out"
+          printf '%s' "$ISSUE_BODY" > "$RUNNER_TEMP/body.md"
+          kind=add-watch
+          case "$ISSUE_LABELS" in *vendor-notice*) kind=log-notice ;; esac
+          case "$ISSUE_TITLE" in "[Notice]"*) kind=log-notice ;; esac
+          if ! python scripts/intake.py "$kind" --body "$RUNNER_TEMP/body.md" --out-dir "$out"; then
+            if [ -f "$out/error.md" ]; then gh issue comment "$ISSUE_NUMBER" --body-file "$out/error.md"; exit 0; fi
+            exit 1
+          fi
+          branch="intake/issue-${ISSUE_NUMBER}"
+          git switch -q -C "$branch"
+          git add -- register/watch-register.yaml register/notice-log.yaml
+          { cat "$out/title.txt"; printf '\nFrom issue #%s\n' "$ISSUE_NUMBER"; } > "$out/commit.txt"
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -F "$out/commit.txt"
+          git push -q --force origin "$branch" # an edited form replaces the earlier attempt on its own branch
+          printf '\nCloses #%s\n' "$ISSUE_NUMBER" >> "$out/body.md"
+          url="$(gh pr list --head "$branch" --state open --json url --jq '.[0].url // empty')"
+          if [ -z "$url" ]; then
+            url="$(gh pr create --base "$DEFAULT_BRANCH" --head "$branch" --title "$(cat "$out/title.txt")" --body-file "$out/body.md")"
+          else
+            gh pr edit "$url" --title "$(cat "$out/title.txt")" --body-file "$out/body.md" > /dev/null
+          fi
+          gh issue comment "$ISSUE_NUMBER" --body "Ready for review: ${url} — merge it to apply. Edit this issue if something needs changing and the pull request will be refreshed."

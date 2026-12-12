@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Fetch a page with a headless browser and save the rendered DOM.
+
+For watches with `document.fetch: rendered` — pages whose text is injected by
+JavaScript (many subprocessor lists and trust-centre pages), where curl returns
+an empty shell. The saved HTML goes through scripts/normalize.py exactly like a
+curl fetch, so the selector and hashing rules are identical.
+
+Usage: python3 scripts/render.py URL OUT_FILE
+
+Prints one JSON object on stdout: {"effective_url": ..., "renderer": ...}.
+Exits non-zero with a one-line reason on stderr on failure.
+
+Requires `pip install -r requirements-render.txt` and `playwright install
+chromium`. The Playwright version pins the browser build, and is recorded in
+each snapshot's meta so a browser upgrade re-baselines instead of alerting.
+
+AMENDMENT_MONITOR_BROWSER_PATH may point at an existing Chrome/Chromium binary
+(local testing); production should use the pinned bundled build.
+
+The page is untrusted. The browser runs with a fresh profile, downloads and
+permissions denied, non-http(s) navigations refused, and a hard time limit;
+the workflow runs it in a job with no write token and no secrets.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import sys
+from importlib import metadata
+
+NAV_TIMEOUT_MS = 45_000
+SETTLE_TIMEOUT_MS = 15_000
+MAX_HTML_BYTES = 25 * 1024 * 1024
+USER_AGENT = "Mozilla/5.0 (compatible; AmendmentMonitor/1.0; headless)"
+
+
+def renderer_id() -> str:
+    try:
+        return f"playwright=={metadata.version('playwright')}"
+    except metadata.PackageNotFoundError:
+        return "playwright==unknown"
+
+
+def render(url: str, out_path: str) -> dict[str, str]:
+    from playwright.sync_api import sync_playwright
+
+    binary = os.environ.get("AMENDMENT_MONITOR_BROWSER_PATH") or None
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True, executable_path=binary)
+        try:
+            ctx = browser.new_context(user_agent=USER_AGENT, accept_downloads=False, service_workers="block")
+            page = ctx.new_page()
+
+            def guard(route):
+                scheme = route.request.url.split(":", 1)[0].lower()
+                if scheme in ("http", "https", "data", "blob"):
+                    route.continue_()
+                else:
+                    route.abort()
+
+            page.route("**/*", guard)
+            response = page.goto(url, wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
+            if response is not None and response.status >= 400:
+                raise RuntimeError(f"HTTP {response.status}")
+            # A page that never goes network-idle still has a DOM worth reading.
+            with contextlib.suppress(Exception):
+                page.wait_for_load_state("networkidle", timeout=SETTLE_TIMEOUT_MS)
+            html = page.content().encode("utf-8")
+            if len(html) > MAX_HTML_BYTES:
+                raise RuntimeError(f"rendered page exceeds {MAX_HTML_BYTES} bytes")
+            effective = page.url
+        finally:
+            browser.close()
+    with open(out_path, "wb") as f:
+        f.write(html)
+    return {"effective_url": effective, "renderer": renderer_id()}
+
+
+def main() -> int:
+    if len(sys.argv) != 3:
+        print("usage: render.py URL OUT_FILE", file=sys.stderr)
+        return 2
+    url, out_path = sys.argv[1], sys.argv[2]
+    if not url.lower().startswith("https://"):
+        print("only https URLs are rendered", file=sys.stderr)
+        return 2
+    try:
+        info = render(url, out_path)
+    except ImportError:
+        print("playwright is not installed — pip install -r requirements-render.txt", file=sys.stderr)
+        return 3
+    except Exception as e:
+        print(" ".join(str(e).split())[:300] or type(e).__name__, file=sys.stderr)
+        return 1
+    json.dump(info, sys.stdout)
+    sys.stdout.write("\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

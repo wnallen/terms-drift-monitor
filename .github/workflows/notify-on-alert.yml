@@ -1,0 +1,26 @@
+# Delivers the classified alert where lawyers look. The reviewing agent files
+# an `amendment-alert` issue (the audit record); this forwards its title and
+# link to Slack / email. Only the title and link are sent — the issue body
+# quotes counterparty text and stays in GitHub.
+#
+# The agent that files the issue can also push to scripts/, so this does not run
+# scripts/notify.py with the notification secrets: the message goes out through
+# send-notice.yml, which runs no repository code.
+name: notify-on-alert
+on:
+  issues:
+    types: [opened]
+
+permissions: {}
+
+jobs:
+  notify:
+    if: contains(github.event.issue.labels.*.name, 'amendment-alert')
+    uses: ./.github/workflows/send-notice.yml
+    with:
+      subject: "Amendment alert: ${{ github.event.issue.title }}"
+      body: |
+        ${{ github.event.issue.title }}
+        Labels: ${{ join(github.event.issue.labels.*.name, ', ') }}
+        Analysis, exposure, deadlines and next steps: ${{ github.event.issue.html_url }}
+    secrets: inherit

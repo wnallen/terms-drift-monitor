@@ -1,0 +1,174 @@
+name: Watch a document
+description: Start monitoring a vendor's online terms (DPA, subprocessor list, AUP, SLA…) for changes.
+title: "[Watch] "
+labels: ["watch-request"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Fill this in from the **executed agreement**. Submitting opens a pull request; nothing is watched until someone merges it.
+        Dates are written `YYYY-MM-DD`. Leave anything you don't know blank.
+  - type: input
+    id: counterparty
+    attributes:
+      label: Vendor or counterparty
+      description: Legal name of the party that controls the document.
+      placeholder: AcmeCloud, Inc.
+    validations:
+      required: true
+  - type: input
+    id: title
+    attributes:
+      label: Document title
+      description: As it appears at the top of the page. Used to notice if the link starts serving a different document.
+      placeholder: Data Processing Addendum
+    validations:
+      required: true
+  - type: dropdown
+    id: type
+    attributes:
+      label: Document type
+      options:
+        - Data processing addendum (dpa)
+        - Subprocessor list (subprocessor_list)
+        - Acceptable use policy (aup)
+        - Service level agreement (sla)
+        - Security addendum (security_addendum)
+        - AI or model terms (ai_terms)
+        - Privacy policy (privacy_policy)
+        - Something else (other)
+    validations:
+      required: true
+  - type: input
+    id: url
+    attributes:
+      label: Link to the document
+      description: The public https link the agreement points to. Pages behind a login cannot be watched.
+      placeholder: https://www.acmecloud.example/legal/dpa
+    validations:
+      required: true
+  - type: dropdown
+    id: format
+    attributes:
+      label: Is it a web page or a PDF?
+      options:
+        - Web page
+        - PDF
+    validations:
+      required: true
+  - type: input
+    id: changelog
+    attributes:
+      label: Vendor's own changelog page (optional)
+      description: If the vendor publishes a list of changes, its link. Used as evidence of when a change was posted.
+  - type: input
+    id: agreement
+    attributes:
+      label: Agreement that incorporates it
+      placeholder: AcmeCloud Master Subscription Agreement
+    validations:
+      required: true
+  - type: input
+    id: executed
+    attributes:
+      label: Date the agreement was signed
+      placeholder: "2024-11-02"
+  - type: dropdown
+    id: side
+    attributes:
+      label: Which side are we on?
+      options:
+        - We are the customer (customer)
+        - We are the vendor (vendor)
+    validations:
+      required: true
+  - type: input
+    id: incorporation
+    attributes:
+      label: Incorporation clause
+      description: The clause that pulls the document in — quote any "as updated from time to time" wording.
+      placeholder: MSA §12.3 — DPA incorporated by reference "as updated from time to time"
+  - type: input
+    id: renewal
+    attributes:
+      label: Next renewal date
+      placeholder: "2026-11-02"
+  - type: input
+    id: owner
+    attributes:
+      label: Who owns this agreement?
+      description: The person alerts should name.
+      placeholder: jane.doe@ourco.example
+  - type: markdown
+    attributes:
+      value: |
+        ### Deadlines
+        These produce the dates in alerts. Give the number of days **and** what starts the clock, exactly as the contract says.
+  - type: input
+    id: an_days
+    attributes:
+      label: "Changes to the terms: how many days do we have?"
+      description: The notice or objection period for amendments in general. Leave blank if the contract gives none.
+      placeholder: "60"
+  - type: dropdown
+    id: an_from
+    attributes:
+      label: "Changes to the terms: what starts the clock?"
+      options:
+        - Notice sent to us (notice)
+        - Posting on the vendor's website (posting)
+  - type: dropdown
+    id: an_method
+    attributes:
+      label: "Changes to the terms: how are we told?"
+      options:
+        - Email (email)
+        - Vendor portal (portal)
+        - Only posted on the website (posting_only)
+        - We are not told (none)
+  - type: input
+    id: an_clause
+    attributes:
+      label: "Changes to the terms: clause"
+      placeholder: DPA §18.2
+  - type: textarea
+    id: an_remedy
+    attributes:
+      label: "Changes to the terms: what can we do about it?"
+      placeholder: Written objection within the window; termination right for affected services if not resolved.
+  - type: input
+    id: sp_days
+    attributes:
+      label: "New subprocessors: how many days do we have?"
+      description: The objection period for a new subprocessor. Leave blank if not applicable.
+      placeholder: "30"
+  - type: dropdown
+    id: sp_from
+    attributes:
+      label: "New subprocessors: what starts the clock?"
+      options:
+        - Notice sent to us (notice)
+        - Posting on the vendor's website (posting)
+  - type: dropdown
+    id: sp_method
+    attributes:
+      label: "New subprocessors: how are we told?"
+      options:
+        - Email (email)
+        - Vendor portal (portal)
+        - Only posted on the website (posting_only)
+        - We are not told (none)
+  - type: input
+    id: sp_clause
+    attributes:
+      label: "New subprocessors: clause"
+      placeholder: DPA §9.4
+  - type: textarea
+    id: sp_remedy
+    attributes:
+      label: "New subprocessors: what can we do about it?"
+      placeholder: Written objection on reasonable data-protection grounds; failing resolution, terminate the affected service without penalty.
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else the reviewer should know?

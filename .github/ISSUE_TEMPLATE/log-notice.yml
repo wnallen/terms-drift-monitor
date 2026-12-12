@@ -1,0 +1,43 @@
+name: Log a vendor notice
+description: Record that a vendor formally told you about a change — it sets the date deadlines are counted from.
+title: "[Notice] "
+labels: ["vendor-notice"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        When a contract says a window "runs from notice", the monitor spotting a change on a website is **not** that notice.
+        Log the real one here so alerts count from the right day. Submitting opens a pull request for someone to merge.
+  - type: input
+    id: watch
+    attributes:
+      label: Which document is the notice about?
+      description: The vendor name, the document title, or the watch id.
+      placeholder: AcmeCloud DPA
+    validations:
+      required: true
+  - type: input
+    id: received
+    attributes:
+      label: Date the notice was received
+      description: The day it reached you, written YYYY-MM-DD.
+      placeholder: "2026-11-02"
+    validations:
+      required: true
+  - type: dropdown
+    id: channel
+    attributes:
+      label: How did it arrive?
+      options:
+        - Email (email)
+        - Vendor portal (portal)
+        - Letter (post)
+        - In-product message (in_product)
+        - Another way (other)
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: What does the notice say? (optional)
+      description: A line or two in your own words, for the file.

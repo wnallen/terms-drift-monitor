@@ -1,0 +1,65 @@
+# Scheduled deployment template — consumed by scripts/setup.py (which adds the
+# agent/environment IDs, the GitHub repository resource, and the budget).
+#
+# Two things fire this deployment:
+#   1. .github/workflows/daily-check.yml, the moment its model-free check queues
+#      a change (scripts/run_now.py --no-follow). This is the normal path.
+#   2. The weekly cron below, as a BACKSTOP: it reviews anything still queued in
+#      runs/pending/ (a wake-up that failed, a session that ran out of budget)
+#      and prunes closed alerts. On a quiet week it finds nothing and ends.
+#
+# Each firing creates a fresh session that mounts this repository and runs the
+# amendment-monitor-run skill.
+name: Amendment Monitor — review
+
+schedule:
+  type: cron
+  expression: "30 6 * * 1"          # weekly backstop, Mondays 06:30. Detection itself is
+                                    # daily (the workflow); this only bounds how long a
+                                    # missed wake-up can sit unreviewed.
+  timezone: America/New_York
+
+# Hard per-run spend cap, in USD cents (integer string). Copied onto each fired
+# session; a session that hits it pauses rather than overspending.
+budget_cents: "1500"                # $15.00 per run
+
+# The kickoff is an outcome (rubric-graded), not a bare message: the platform
+# grades each iteration against the rubric and the agent revises until it
+# passes or max_iterations is reached.
+outcome:
+  description: >-
+    Complete one Amendment Monitor review session per the repository skill
+    amendment-monitor-run: work everything `python3 scripts/check.py pending`
+    reports, ending with all results committed and pushed.
+  max_iterations: 2
+  rubric: |
+    # Amendment Monitor review — acceptance criteria
+    - The work list came from `python3 scripts/check.py pending`; nothing was
+      fetched, normalized, hashed or diffed by hand, and no file under
+      snapshots/ was created, modified or deleted.
+    - Every queued item was handled: each `change` item is classified with a
+      severity and categories traceable to quoted before/after text (or recorded
+      as a pipeline re-baseline with no substantive change), and each
+      `watch_health` item has a watch-health alert or an existing open one.
+    - No files outside alerts/, runs/, and register/watch-state.json were created
+      or modified, and in watch-state.json only `open_alerts` entries were added,
+      by `scripts/check.py record-alert` (plus the script's own pruning).
+    - Every material or substantive change has an analysis.md under
+      alerts/<id>/<detected_run_ts>/ containing exposure mapping (agreements,
+      side, owner), a clock table with the conservative AND latest-plausible
+      deadline, basis and caveats taken from the item's `clocks`, and ordered
+      recommended next steps.
+    - No computed deadline was moved later; any deadline moved earlier quotes the
+      page or changelog evidence for it.
+    - Every material or substantive change has a GitHub issue filed in this
+      repository (label amendment-alert) whose title contains no page text, or
+      the issue-filing failure is recorded in the run report with the committed
+      analysis.md as fallback.
+    - No previously alerted from-hash -> to-hash transition was re-alerted.
+    - Every fully handled handoff file was removed with
+      `python3 scripts/check.py resolve`; any left queued is explained in the
+      run report.
+    - runs/<run_ts>.md exists, matches what actually happened, and a copy was
+      written to /mnt/session/outputs/run-report.md.
+    - All new and changed files are committed and pushed to the repository's
+      default branch (no force-push).
