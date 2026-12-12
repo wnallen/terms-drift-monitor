@@ -42,7 +42,7 @@ jobs:
 
           env = os.environ.get
           footer = "Draft for attorney review — not legal advice. Detection by the monitor is not contractual notice."
-          subject = " ".join(env("SUBJECT", "").split())[:300] or "Amendment Monitor"
+          subject = " ".join(env("SUBJECT", "").split())[:300] or "Terms Drift Monitor"
           lines = [" ".join(x.split())[:1000] for x in env("BODY", "").splitlines() if x.strip()][:40]
           failed = sent = 0
           if env("SLACK_WEBHOOK_URL"):

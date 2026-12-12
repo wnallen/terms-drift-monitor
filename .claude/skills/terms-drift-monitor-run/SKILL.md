@@ -1,9 +1,9 @@
 ---
-name: amendment-monitor-run
-description: Review methodology for the Amendment Monitor — read the work list the daily model-free check queued (scripts/check.py pending), then classify each detected change to an incorporated-by-reference terms document, map exposure to executed agreements, confirm the notice/objection clocks, and raise alerts with recommended next steps. Use on every scheduled or triggered review session of this repository.
+name: terms-drift-monitor-run
+description: Review methodology for the Terms Drift Monitor — read the work list the daily model-free check queued (scripts/check.py pending), then classify each detected change to an incorporated-by-reference terms document, map exposure to executed agreements, confirm the notice/objection clocks, and raise alerts with recommended next steps. Use on every scheduled or triggered review session of this repository.
 ---
 
-# Amendment Monitor — Review Methodology
+# Terms Drift Monitor — Review Methodology
 
 A model-free workflow (`.github/workflows/daily-check.yml`) checks every watched
 document every day: it fetches, normalizes, hashes, snapshots and diffs, and commits
@@ -263,7 +263,7 @@ classification.
    `prune_error`, handoffs resolved and handoffs left queued. Copy it to
    `/mnt/session/outputs/run-report.md` as well.
 3. Commit everything as the monitor identity — always
-   `git -c user.name="amendment-monitor[bot]" -c user.email="amendment-monitor@users.noreply.github.com" commit ...`
+   `git -c user.name="terms-drift-monitor[bot]" -c user.email="terms-drift-monitor@users.noreply.github.com" commit ...`
    (the repository's tripwire workflow keys on this identity) — with message
    `monitor: review <run_ts> — <n> reviewed, <k> alerts`, then push to the default
    branch. If the push is rejected (the daily check may have pushed meanwhile),

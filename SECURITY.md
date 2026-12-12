@@ -1,6 +1,6 @@
 # Security policy
 
-Amendment Monitor fetches third-party web pages and hands what changed to an
+Terms Drift Monitor fetches third-party web pages and hands what changed to an
 autonomous agent, so we treat those pages as hostile input. The threat model and the
 controls are in [`docs/hardening.md`](docs/hardening.md).
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Send Amendment Monitor notifications to Slack and/or email.
+"""Send Terms Drift Monitor notifications to Slack and/or email.
 
 Three messages, all plain and short enough to read on a phone:
 
@@ -158,7 +158,7 @@ def build_detected(root: Path, pending: dict[str, Any]) -> tuple[str, list[str]]
         subject_bits.append(f"{len(changes)} change{'s' if len(changes) != 1 else ''} detected")
     if health:
         subject_bits.append(f"{len(health)} document{'s' if len(health) != 1 else ''} unreadable")
-    return "Amendment Monitor: " + ", ".join(subject_bits or ["nothing to report"]), lines
+    return "Terms Drift Monitor: " + ", ".join(subject_bits or ["nothing to report"]), lines
 
 
 def build_issue() -> tuple[str, list[str]]:
@@ -220,7 +220,7 @@ def build_digest(root: Path, today: date | None = None) -> tuple[str, list[str]]
     if never:
         lines.append(f"No baseline yet: {', '.join(never)}")
     lines.extend(docket_lines())
-    subject = f"Amendment Monitor weekly: {len(open_alerts)} open, {len(failing)} failing, {len(active)} watched"
+    subject = f"Terms Drift Monitor weekly: {len(open_alerts)} open, {len(failing)} failing, {len(active)} watched"
     return subject, lines
 
 
@@ -309,14 +309,14 @@ def main(argv: list[str] | None = None) -> int:
         )
         if os.environ.get("CHECK_RESULT") == "success":
             # The documents were read; what failed came after (commit, heads-up, wake-up).
-            subject = "Amendment Monitor: today's check ran, but publishing or notifying FAILED"
+            subject = "Terms Drift Monitor: today's check ran, but publishing or notifying FAILED"
             lines = [
                 "Every document was checked, but a later step failed: the results may not be committed, "
                 "a heads-up may not have been delivered, or the review may not have started.",
                 f"Run log: {run}",
             ]
         else:
-            subject = "Amendment Monitor: today's check FAILED — documents were not all checked"
+            subject = "Terms Drift Monitor: today's check FAILED — documents were not all checked"
             lines = [
                 "The daily check did not complete, so changes posted today may not have been seen.",
                 f"Run log: {run}",

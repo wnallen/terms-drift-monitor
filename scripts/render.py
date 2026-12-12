@@ -15,7 +15,7 @@ Requires `pip install -r requirements-render.txt` and `playwright install
 chromium`. The Playwright version pins the browser build, and is recorded in
 each snapshot's meta so a browser upgrade re-baselines instead of alerting.
 
-AMENDMENT_MONITOR_BROWSER_PATH may point at an existing Chrome/Chromium binary
+TERMS_DRIFT_MONITOR_BROWSER_PATH may point at an existing Chrome/Chromium binary
 (local testing); production should use the pinned bundled build.
 
 The page is untrusted. The browser runs with a fresh profile, downloads and
@@ -34,7 +34,7 @@ from importlib import metadata
 NAV_TIMEOUT_MS = 45_000
 SETTLE_TIMEOUT_MS = 15_000
 MAX_HTML_BYTES = 25 * 1024 * 1024
-USER_AGENT = "Mozilla/5.0 (compatible; AmendmentMonitor/1.0; headless)"
+USER_AGENT = "Mozilla/5.0 (compatible; TermsDriftMonitor/1.0; headless)"
 
 
 def renderer_id() -> str:
@@ -47,7 +47,7 @@ def renderer_id() -> str:
 def render(url: str, out_path: str) -> dict[str, str]:
     from playwright.sync_api import sync_playwright
 
-    binary = os.environ.get("AMENDMENT_MONITOR_BROWSER_PATH") or None
+    binary = os.environ.get("TERMS_DRIFT_MONITOR_BROWSER_PATH") or None
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True, executable_path=binary)
         try:

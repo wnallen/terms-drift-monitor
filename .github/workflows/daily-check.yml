@@ -24,7 +24,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: amendment-monitor-state
+  group: terms-drift-monitor-state
   cancel-in-progress: false
 
 jobs:
@@ -44,7 +44,7 @@ jobs:
           python-version: "3.13"
       - name: Install the checker's dependencies
         run: |
-          pip install "PyYAML>=6.0.3" "$(grep -E '^pypdf==' requirements-dev.txt)"
+          pip install "PyYAML>=6.0.4" "$(grep -E '^pypdf==' requirements-dev.txt)"
           # -I: the repository root must never be an import path (a stray yaml.py or json.py there would run).
           # Parsed, not grepped: `fetch: "rendered"` and flow-style YAML must count too.
           if python -I -c "import sys, yaml; r = yaml.safe_load(open('register/watch-register.yaml')) or {}; sys.exit(0 if any(isinstance(w, dict) and isinstance(w.get('document'), dict) and w['document'].get('fetch') == 'rendered' for w in r.get('watches') or []) else 1)"; then
@@ -137,7 +137,7 @@ jobs:
             git add -- snapshots alerts runs register/watch-state.json
             if git diff --cached --quiet; then break; fi
             snaps="$(python -I -c "import json,sys; print(json.load(open(sys.argv[1]))['snapshots'])" "$RUNNER_TEMP/adopt.json")"
-            git -c user.name="amendment-monitor[bot]" -c user.email="amendment-monitor@users.noreply.github.com" \
+            git -c user.name="terms-drift-monitor[bot]" -c user.email="terms-drift-monitor@users.noreply.github.com" \
               commit -q -m "monitor: daily check $(date -u +%Y-%m-%dT%H%MZ) — ${snaps} new snapshot(s)"
             if git push -q origin "HEAD:${branch}"; then break; fi
             if [ "$attempt" = 3 ]; then echo "::error::could not push after 3 attempts"; exit 1; fi
@@ -199,7 +199,7 @@ jobs:
     uses: ./.github/workflows/send-notice.yml
     with:
       subject: >-
-        ${{ needs.check.result == 'success' && 'Amendment Monitor: today''s check ran, but publishing or notifying FAILED' || 'Amendment Monitor: today''s check FAILED — documents were not all checked' }}
+        ${{ needs.check.result == 'success' && 'Terms Drift Monitor: today''s check ran, but publishing or notifying FAILED' || 'Terms Drift Monitor: today''s check FAILED — documents were not all checked' }}
       body: |
         ${{ needs.check.result == 'success' && 'Every document was checked, but a later step failed: the results may not be committed, a heads-up may not have been delivered, or the review may not have started.' || 'The daily check did not complete, so changes posted today may not have been seen.' }}
         If a SECURITY issue is open in the repository, publishing is on hold until it is reviewed and closed.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic phase of an Amendment Monitor run.
+"""Deterministic phase of an Terms Drift Monitor run.
 
 Does everything in the run methodology that needs no judgment, for every
 active watch, in one process:
@@ -83,7 +83,7 @@ import yaml
 from registerlib import ROOT, load_register
 from validate_register import ID_RE, STATUSES, LintReport, lint_report
 
-USER_AGENT = "AmendmentMonitor/1.0"
+USER_AGENT = "TermsDriftMonitor/1.0"
 CURL_TIMEOUT_S = 60
 CURL_MAX_BYTES = 25 * 1024 * 1024  # a terms document is KB, not tens of MB; beyond this it is a fetch failure
 NORMALIZER_TIMEOUT_S = 120
@@ -874,7 +874,7 @@ def cmd_run(paths: Paths, args: argparse.Namespace) -> dict[str, Any]:
         active = [w for w in active if w["id"] in wanted]
 
     run_ts = check_run_ts(args.run_ts) if args.run_ts else run_ts_now()
-    work_dir = Path(args.work_dir) if args.work_dir else Path(tempfile.gettempdir()) / "amendment-monitor" / run_ts
+    work_dir = Path(args.work_dir) if args.work_dir else Path(tempfile.gettempdir()) / "terms-drift-monitor" / run_ts
     work_dir.mkdir(parents=True, exist_ok=True)
     state = load_state(paths.state)
 
@@ -1097,7 +1097,7 @@ def cmd_ingest(paths: Paths, args: argparse.Namespace) -> dict[str, Any]:
     raw = Path(args.raw)
     if not raw.is_file():
         raise SystemExit(f"{raw}: not a file")
-    work_dir = Path(args.work_dir) if args.work_dir else Path(tempfile.gettempdir()) / "amendment-monitor" / run_ts
+    work_dir = Path(args.work_dir) if args.work_dir else Path(tempfile.gettempdir()) / "terms-drift-monitor" / run_ts
     work_dir.mkdir(parents=True, exist_ok=True)
     state = load_state(paths.state)
     fmt = args.format or ("text" if args.pipeline == "web_fetch" else None)
