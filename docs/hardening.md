@@ -55,7 +55,7 @@ runs no repository code. After this, the only job that runs `scripts/` with secr
 
 ### Standard setup (~10 minutes, once per repository)
 
-1. **Create a machine account** (e.g. `yourorg-amendment-bot`; one account can serve
+1. **Create a machine account** (e.g. `yourorg-terms-drift-bot`; one account can serve
    every monitor repository you run) and invite it as a collaborator with **Write**.
 2. From that account, issue a fine-grained PAT for this repository only: Contents R/W,
    Issues R/W, nothing else.

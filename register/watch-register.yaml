@@ -1,4 +1,4 @@
-# Amendment Monitor — watch register
+# Terms Drift Monitor — watch register
 #
 # This file is HUMAN-OWNED. The agent reads it and never edits it; machine state
 # lives in register/watch-state.json. Field reference: register/README.md.

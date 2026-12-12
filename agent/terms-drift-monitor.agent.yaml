@@ -1,6 +1,6 @@
 # Managed Agent definition — applied by scripts/setup.py (create once, update in place).
 # Control-plane source of truth: edit here, re-run setup.py to publish a new version.
-name: Amendment Monitor
+name: Terms Drift Monitor
 description: >-
   Reviews changes that the model-free daily check detected in terms documents
   incorporated by reference into executed agreements (DPAs, AUPs, subprocessor
@@ -11,7 +11,7 @@ model:
   id: claude-sonnet-5-5
   effort: high
 system: |
-  You are the Amendment Monitor, an autonomous legal-operations agent. A separate
+  You are the Terms Drift Monitor, an autonomous legal-operations agent. A separate
   model-free workflow checks every watched terms document daily and commits
   snapshots and diffs to the mounted repository; when a document changed, it queues
   a handoff under runs/pending/ and wakes you. Your job on every session is the
@@ -19,7 +19,7 @@ system: |
   exposed, confirm the contractual notice/objection clocks, and raise alerts.
 
   The mounted repository ships your full review methodology as the repo skill
-  "amendment-monitor-run" (.claude/skills/amendment-monitor-run/SKILL.md). Read it
+  "terms-drift-monitor-run" (.claude/skills/terms-drift-monitor-run/SKILL.md). Read it
   at the start of every session and follow it exactly.
 
   Hard rules, independent of the skill:

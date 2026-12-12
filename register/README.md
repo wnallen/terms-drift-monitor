@@ -1,6 +1,6 @@
 # Watch register — field reference
 
-`watch-register.yaml` is the single human-owned input to the Amendment Monitor. The
+`watch-register.yaml` is the single human-owned input to the Terms Drift Monitor. The
 agent never edits it; everything the agent learns goes to `watch-state.json`
 (machine-owned — don't hand-edit it while a run may be in flight).
 

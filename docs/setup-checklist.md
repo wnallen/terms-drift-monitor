@@ -34,7 +34,7 @@ The agent must not push as you: it would be indistinguishable from you, and it c
 to the scripts that later run with this repository's secrets. `hardening.md` has the
 reasoning.
 
-- [ ] Create a **machine account** (a separate GitHub user, e.g. `yourorg-amendment-bot`;
+- [ ] Create a **machine account** (a separate GitHub user, e.g. `yourorg-terms-drift-bot`;
       one can serve all your monitor repositories) and invite it to this repository
       with **Write** access. Not Maintain, not Admin.
 - [ ] Signed in as that account, create a fine-grained personal access token scoped to

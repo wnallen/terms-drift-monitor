@@ -506,10 +506,10 @@ def build_ics(data: dict[str, Any]) -> str:
     lines = [
         "BEGIN:VCALENDAR",
         "VERSION:2.0",
-        "PRODID:-//Amendment Monitor//Docket//EN",
+        "PRODID:-//Terms Drift Monitor//Docket//EN",
         "CALSCALE:GREGORIAN",
         "METHOD:PUBLISH",
-        "X-WR-CALNAME:Amendment Monitor deadlines",
+        "X-WR-CALNAME:Terms Drift Monitor deadlines",
         "X-PUBLISHED-TTL:PT6H",
         "REFRESH-INTERVAL;VALUE=DURATION:PT6H",
     ]
@@ -518,7 +518,7 @@ def build_ics(data: dict[str, Any]) -> str:
         uid = hashlib.sha1(e["key"].encode("utf-8")).hexdigest()[:24]
         lines += [
             "BEGIN:VEVENT",
-            f"UID:{uid}@amendment-monitor",
+            f"UID:{uid}@terms-drift-monitor",
             f"DTSTAMP:{stamp}",
             f"DTSTART;VALUE=DATE:{start.strftime('%Y%m%d')}",
             f"DTEND;VALUE=DATE:{(start + timedelta(days=1)).strftime('%Y%m%d')}",
@@ -560,7 +560,7 @@ def render(data: dict[str, Any]) -> str:
     body = (ASSETS / "body.html").read_text(encoding="utf-8")
     payload = {**data, "ics": build_ics(data)}
     parts = [
-        "<title>Amendment Docket</title>",
+        "<title>Terms Drift Docket</title>",
         '<meta name="claude:viewport-fit-sides" content="cover">',
         f"<style>\n{css}\n</style>",
         body,
@@ -596,7 +596,7 @@ def summary_markdown(data: dict[str, Any]) -> str:
     pending = sum(len(w["pending"]) for w in data["watches"])
     failing = [w for w in active if w["state"]["failures"]]
     lines = [
-        "### Amendment Docket",
+        "### Terms Drift Docket",
         "",
         f"- Watching **{len(active)}** documents; **{len(open_alerts)}** open alerts; **{pending}** awaiting review; "
         f"**{len(failing)}** unreadable.",

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Provision (or re-sync) the Amendment Monitor managed agent.
+"""Provision (or re-sync) the Terms Drift Monitor managed agent.
 
 Control plane, applied declaratively from the YAML in agent/:
   1. Environment  (agent/environment.yaml)
-  2. Agent        (agent/amendment-monitor.agent.yaml)  — updates create a new version
+  2. Agent        (agent/terms-drift-monitor.agent.yaml) — updates create a new version
   3. Scheduled deployment (agent/deployment.yaml)       — weekly backstop cron, budget, repo mount
 
 Before provisioning it checks the GitHub side (scripts/harden.py): the agent's token
@@ -30,7 +30,7 @@ Required environment:
 Optional:
   GITHUB_ADMIN_TOKEN           a repository admin's token, for --harden and a fuller --verify
                                (fine-grained: Administration read/write, Variables read/write)
-  AMENDMENT_MONITOR_REPO_URL   override the repo URL (default: origin remote)
+  TERMS_DRIFT_MONITOR_REPO_URL   override the repo URL (default: origin remote)
 """
 
 from __future__ import annotations
@@ -73,7 +73,7 @@ def save_ids(ids: dict) -> None:
 
 
 def repo_url() -> str:
-    url = os.environ.get("AMENDMENT_MONITOR_REPO_URL")
+    url = os.environ.get("TERMS_DRIFT_MONITOR_REPO_URL")
     if url:
         return url
     url = subprocess.check_output(["git", "-C", str(ROOT), "remote", "get-url", "origin"], text=True).strip()
@@ -106,7 +106,7 @@ def sync_environment(client: anthropic.Anthropic, ids: dict) -> str:
 
 
 def sync_agent(client: anthropic.Anthropic, ids: dict) -> tuple[str, int]:
-    spec = load_yaml("agent/amendment-monitor.agent.yaml")
+    spec = load_yaml("agent/terms-drift-monitor.agent.yaml")
     fields = {k: spec[k] for k in ("name", "description", "model", "system", "tools")}
     if ids.get("agent_id"):
         # Declarative apply: omit `version` so the update applies unconditionally.

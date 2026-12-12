@@ -701,7 +701,7 @@ class NotifyTests(DailyTestCase):
         ):
             subject, lines = notify.build_detected(self.root, pending)
         text = "\n".join(lines)
-        self.assertEqual(subject, "Amendment Monitor: 1 change detected")
+        self.assertEqual(subject, "Terms Drift Monitor: 1 change detected")
         self.assertIn("CHANGE DETECTED — Acme: DPA", text)
         self.assertIn("MSA (owner: jane@ourco.example, renews 2027-01-01)", text)
         self.assertIn(
@@ -733,7 +733,7 @@ class NotifyTests(DailyTestCase):
         state["acme-dpa"]["consecutive_failures"] = 2
         self.paths.state.write_text(json.dumps(state))
         subject, lines = notify.build_digest(self.root, today=date(2026, 11, 23))
-        self.assertEqual(subject, "Amendment Monitor weekly: 2 open, 1 failing, 1 watched")
+        self.assertEqual(subject, "Terms Drift Monitor weekly: 2 open, 1 failing, 1 watched")
         text = "\n".join(lines)
         self.assertLess(text.index("issues/1"), text.index("issues/2"))
         self.assertIn("[material] due 2026-12-02 (9 days)", text)

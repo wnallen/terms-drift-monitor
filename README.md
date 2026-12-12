@@ -1,4 +1,4 @@
-# Amendment Monitor
+# Terms Drift Monitor
 
 Watches the terms documents your executed agreements incorporate by reference — DPAs,
 AUPs, subprocessor lists, SLAs, security addenda, AI/model terms — and catches
@@ -38,7 +38,6 @@ Everything day-to-day happens in three places. None needs a terminal.
 | **Watch a document** | *Issues → New issue → Watch a document*. Fill in the form from the executed agreement and submit. A pull request appears within a minute; **merge it** to start watching. |
 | **Record a vendor's notice** | *Issues → New issue → Log a vendor notice*. Deadlines that "run from notice" are then counted from the date you give, not from a guess. Merge the pull request. |
 | **Act on an alert** | Open the link in the Slack/email alert. The issue holds what changed, who is exposed, the deadlines and ordered next steps. **Close the issue** when dealt with. |
-
 | **See where everything stands** | Open **the Docket** — one page with every open deadline, every version of every document with a redline between any two, and who is exposed. See below. |
 
 What arrives in Slack / email:
@@ -148,7 +147,7 @@ Design choices worth knowing:
 - **The repo is the system of record.** Register, snapshots, diffs, alerts and run
   reports are plain YAML/JSON/Markdown in this repository. Clone it and you hold
   everything; nothing is lost if you leave either platform.
-- **The methodology is a repo skill.** `.claude/skills/amendment-monitor-run/SKILL.md`
+- **The methodology is a repo skill.** `.claude/skills/terms-drift-monitor-run/SKILL.md`
   is version-controlled next to the register — change it with a PR.
 
 ## Repository layout
@@ -164,7 +163,7 @@ Design choices worth knowing:
 | `runs/` | agent | One report per review session. |
 | `.github/ISSUE_TEMPLATE/` | you | The two forms. |
 | `.github/workflows/` | you | `daily-check` (detect), `notify-on-alert` (deliver), `intake` (forms → PRs), `dashboard` (build the Docket), `ci`, `protected-paths-guard`. |
-| `.claude/skills/amendment-monitor-run/` | you (via PR) | The review methodology the agent follows. |
+| `.claude/skills/terms-drift-monitor-run/` | you (via PR) | The review methodology the agent follows. |
 | `agent/` | you | Agent, environment, and deployment definitions. |
 | `scripts/dashboard.py`, `scripts/dashboard/` | you | The Docket page and calendar feed (above). `scripts/demo.py` writes the invented dataset behind `--demo`. `scripts/deliver.py` puts the built page in a firm drive when `DOCKET_DRIVE` is set. |
 | `scripts/` | you | `check.py` (fetch → snapshot → diff → queue; `pending`/`record-alert`/`resolve` for the agent), `normalize.py`, `render.py` (headless browser), `clocks.py` (deadline arithmetic), `publish.py` (the gate between the two jobs), `notify.py` (Slack/email), `intake.py` (forms), `setup.py`, `run_now.py`, `validate_register.py`, `registerlib.py`. |

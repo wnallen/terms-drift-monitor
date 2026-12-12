@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fire a manual Amendment Monitor run immediately (works even while paused).
+"""Fire a manual Terms Drift Monitor run immediately (works even while paused).
 
 Creates a deployment run outside the cron schedule, prints the session ID and
 Console trace URL, and follows the session's event stream until it goes idle or

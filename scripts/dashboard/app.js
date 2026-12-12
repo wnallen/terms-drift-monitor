@@ -1,4 +1,4 @@
-/* Amendment Docket — the page logic. No network, no dependencies.
+/* Terms Drift Docket — the page logic. No network, no dependencies.
    Counterparty text (snapshots, analyses, run reports) only ever reaches the DOM as text nodes. */
 (() => {
   "use strict";
@@ -272,7 +272,7 @@
     return csv(rows);
   }
   function memo() {
-    const L = [`Amendment Monitor — status as of ${fmt(TODAY, { wk: true })}`, ""];
+    const L = [`Terms Drift Monitor — status as of ${fmt(TODAY, { wk: true })}`, ""];
     L.push(`Watching ${plural(active.length, "document")}. Last check: ${ago(newest)}.`, "");
     L.push("NEEDS ATTENTION");
     if (!ITEMS.length) L.push("Nothing open.");
@@ -317,7 +317,7 @@
     const d = i.deadline.replace(/-/g, "");
     const end = dstr(dnum(i.deadline) + 1).replace(/-/g, "");
     const esc = (s) => String(s).replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\n/g, "\\n");
-    return ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Amendment Monitor//Docket//EN", "BEGIN:VEVENT", `UID:${i.w.id}-${d}@amendment-monitor`, `DTSTAMP:${stamp}`, `DTSTART;VALUE=DATE:${d}`, `DTEND;VALUE=DATE:${end}`, `SUMMARY:${esc(`ACT BY (conservative): ${name(i.w)}`)}`, `DESCRIPTION:${esc(`${i.w.url || ""}\n${i.a && i.a.issue_url ? i.a.issue_url + "\n" : ""}${D.footer}`)}`, "BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:Deadline in 2 days", "TRIGGER:-P2D", "END:VALARM", "END:VEVENT", "END:VCALENDAR"].join("\r\n") + "\r\n";
+    return ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Terms Drift Monitor//Docket//EN", "BEGIN:VEVENT", `UID:${i.w.id}-${d}@terms-drift-monitor`, `DTSTAMP:${stamp}`, `DTSTART;VALUE=DATE:${d}`, `DTEND;VALUE=DATE:${end}`, `SUMMARY:${esc(`ACT BY (conservative): ${name(i.w)}`)}`, `DESCRIPTION:${esc(`${i.w.url || ""}\n${i.a && i.a.issue_url ? i.a.issue_url + "\n" : ""}${D.footer}`)}`, "BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:Deadline in 2 days", "TRIGGER:-P2D", "END:VALARM", "END:VEVENT", "END:VCALENDAR"].join("\r\n") + "\r\n";
   }
 
   // --- diff -------------------------------------------------------------------
@@ -1130,7 +1130,7 @@
     const main = $("#view");
     main.replaceChildren();
     add(main, [doc ? viewDoc(doc) : view.fn()]);
-    document.title = doc && byId.get(doc) ? `${byId.get(doc).title} · Amendment Docket` : "Amendment Docket";
+    document.title = doc && byId.get(doc) ? `${byId.get(doc).title} · Terms Drift Docket` : "Terms Drift Docket";
     if (doc && docView.focus && $("#redline")) {
       docView.focus = false;
       $("#redline").scrollIntoView();

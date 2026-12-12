@@ -187,9 +187,9 @@ class NotifyLink(unittest.TestCase):
         old = os.environ.pop("DASHBOARD_URL", None)
         try:
             self.assertFalse(any("Docket" in line for line in notify.build_digest(ROOT)[1]))
-            os.environ["DASHBOARD_URL"] = "https://example.github.io/amendment-monitor/"
+            os.environ["DASHBOARD_URL"] = "https://example.github.io/terms-drift-monitor/"
             self.assertIn(
-                "Docket (deadlines, redlines, calendar): https://example.github.io/amendment-monitor/",
+                "Docket (deadlines, redlines, calendar): https://example.github.io/terms-drift-monitor/",
                 notify.build_digest(ROOT)[1],
             )
             os.environ["DASHBOARD_URL"] = "javascript:alert(1)"

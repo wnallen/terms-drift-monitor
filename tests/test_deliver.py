@@ -28,13 +28,13 @@ JWT = "aaa.bbb.ccc"
 TENANT = "11111111-2222-3333-4444-555555555555"
 CLIENT = "66666666-7777-8888-9999-000000000000"
 SITE_ID = f"contoso.sharepoint.com,{TENANT},{CLIENT}"
-PROVIDER = "projects/123456/locations/global/workloadIdentityPools/github/providers/amendment-monitor"
+PROVIDER = "projects/123456/locations/global/workloadIdentityPools/github/providers/terms-drift-monitor"
 SP_ENV = {
     "DOCKET_DRIVE": "sharepoint",
     "DOCKET_SP_TENANT_ID": TENANT,
     "DOCKET_SP_CLIENT_ID": CLIENT,
     "DOCKET_SP_SITE": "https://contoso.sharepoint.com/sites/Docket",
-    "DOCKET_SP_FOLDER": "Legal/Amendment Monitor",
+    "DOCKET_SP_FOLDER": "Legal/Terms Drift Monitor",
     "DOCKET_SP_ASSERTION": JWT,
 }
 GD_ENV = {
@@ -202,7 +202,7 @@ class SharePoint(SiteCase):
         self.assertEqual(
             site["url"], "https://graph.microsoft.com/v1.0/sites/contoso.sharepoint.com:/sites/Docket?$select=id"
         )
-        base = f"https://graph.microsoft.com/v1.0/sites/{SITE_ID}/drive/root:/Legal/Amendment%20Monitor"
+        base = f"https://graph.microsoft.com/v1.0/sites/{SITE_ID}/drive/root:/Legal/Terms%20Drift%20Monitor"
         self.assertEqual((page["method"], page["url"]), ("PUT", f"{base}/Docket.html:/content"))
         self.assertEqual(page["data"], PAGE)
         self.assertEqual(

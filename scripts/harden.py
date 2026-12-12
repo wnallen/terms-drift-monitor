@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GitHub-side hardening for one deployed Amendment Monitor repository.
+"""GitHub-side hardening for one deployed Terms Drift Monitor repository.
 
 The reviewing agent pushes with a token. If that token is a person's own, the
 agent is indistinguishable from that person and can rewrite the scripts that
@@ -69,7 +69,7 @@ def call(token: str, method: str, path: str, body: Any = None) -> tuple[int, Any
             "Accept": "application/vnd.github+json",
             "Authorization": f"Bearer {token}",
             "X-GitHub-Api-Version": "2022-11-28",
-            "User-Agent": "AmendmentMonitor-setup",
+            "User-Agent": "TermsDriftMonitor-setup",
             "Content-Type": "application/json",
         },
     )

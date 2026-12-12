@@ -1,4 +1,4 @@
-# Amendment Monitor — the lawyer's guide
+# Terms Drift Monitor — the lawyer's guide
 
 One page. No code, no terminal. If the tool is not set up yet, hand
 [`setup-checklist.md`](setup-checklist.md) to whoever looks after your GitHub account

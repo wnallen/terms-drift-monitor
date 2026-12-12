@@ -1,5 +1,5 @@
 {
-  "name": "amendment-monitor-lane",
+  "name": "terms-drift-monitor-lane",
   "target": "push",
   "enforcement": "active",
   "bypass_actors": [

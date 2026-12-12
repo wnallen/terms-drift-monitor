@@ -31,7 +31,7 @@ import clocks
 import yaml
 
 TZ = "America/New_York"
-DEMO_REPO = "https://github.com/your-org/amendment-monitor"
+DEMO_REPO = "https://github.com/your-org/terms-drift-monitor"
 
 # --- the documents, as the normalizer would emit them --------------------------
 
@@ -726,7 +726,7 @@ def build(root: Path, now: datetime | None = None) -> Path:
                 "charset": "utf-8",
                 "selector": doc.get("selector"),
                 "normalizer_version": "3",
-                "extractor": "pypdf 6.21.4" if doc.get("format") == "pdf" else None,
+                "extractor": "pypdf 7.3.1" if doc.get("format") == "pdf" else None,
                 "pipeline": pipeline,
                 "renderer": "chromium 141.0" if pipeline == "browser" else None,
                 "page_last_updated": check.page_last_updated(text),

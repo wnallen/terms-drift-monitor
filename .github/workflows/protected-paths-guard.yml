@@ -53,7 +53,7 @@ jobs:
             // The monitor's whole write lane. Anything else is flagged — an allowlist, so a
             // new file nobody thought to protect (a root-level json.py, say) trips it too.
             const LANE = ['snapshots/', 'alerts/', 'runs/', 'register/watch-state.json'];
-            const MONITOR_EMAIL = 'amendment-monitor@users.noreply.github.com';
+            const MONITOR_EMAIL = 'terms-drift-monitor@users.noreply.github.com';
             const ACTORS = (process.env.MONITOR_ACTORS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
 
             const { owner, repo } = context.repo;
@@ -132,7 +132,7 @@ jobs:
                   '**If you made this push yourself, close this issue.** To stop these, give the agent its own account: `python scripts/setup.py --harden` (docs/hardening.md).',
                 ]
               : [
-                  'A commit attributed to the Amendment Monitor agent modified paths outside its write lane.',
+                  'A commit attributed to the Terms Drift Monitor agent modified paths outside its write lane.',
                   'This may indicate prompt injection from a watched document. Review and revert before the next scheduled run mounts these files.',
                 ];
             await github.rest.issues.create({
@@ -161,7 +161,7 @@ jobs:
     if: ${{ always() && needs.guard.outputs.tripped == 'true' }}
     uses: ./.github/workflows/send-notice.yml
     with:
-      subject: "SECURITY — Amendment Monitor: files outside the monitor's lane were changed (${{ github.repository }})"
+      subject: "SECURITY — Terms Drift Monitor: files outside the monitor's lane were changed (${{ github.repository }})"
       body: |
         ${{ needs.guard.outputs.commits }} commit(s) changed files outside snapshots/, alerts/, runs/ and register/watch-state.json${{ needs.guard.outputs.mode == 'direct' && ' in a direct push that did not come through a pull request. If you made that push yourself, close the SECURITY issue.' || ', attributed to the monitor. This may be prompt injection from a watched document.' }}
         Review the push before the next daily check: ${{ github.event.compare }}

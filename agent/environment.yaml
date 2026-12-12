@@ -12,7 +12,7 @@
 #
 # If a manual run shows git push failing under limited networking, see
 # docs/hardening.md § Egress.
-name: amendment-monitor-env
+name: terms-drift-monitor-env
 config:
   type: cloud
   networking:

@@ -6,8 +6,8 @@ what makes snapshot hashes comparable across runs: the model never performs
 normalization, it only interprets diffs AFTER this pipeline says the content
 changed.
 
-Stdlib-only for HTML/plain text. PDF extraction needs `pypdf` (the run skill
-installs the pinned version; the environment allows package managers).
+Stdlib-only for HTML/plain text. PDF extraction needs `pypdf` (the daily check
+installs the version pinned in requirements-dev.txt; the reviewing agent never normalizes).
 
 Usage:
     python3 scripts/normalize.py RAW_FILE [--format html|pdf|text]
