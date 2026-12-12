@@ -5,6 +5,9 @@ One page. No code, no terminal. If the tool is not set up yet, hand
 and come back when they send you two links.
 
 > Everything this tool produces is a **draft for attorney review** — not legal advice.
+> Using it creates no attorney-client relationship with its author, and it is not a
+> substitute for your own deadline calendar: check every date against the executed
+> agreement.
 > The full disclaimer is in the [README](../README.md#important).
 
 ## What it does
