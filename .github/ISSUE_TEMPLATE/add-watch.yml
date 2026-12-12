@@ -8,6 +8,9 @@ body:
       value: |
         Fill this in from the **executed agreement**. Submitting opens a pull request; nothing is watched until someone merges it.
         Dates are written `YYYY-MM-DD`. Leave anything you don't know blank.
+
+        This repository's forms and outputs are drafts for attorney review — not legal advice. Submitting a form creates no attorney-client relationship.
+        Do not enter confidential or privileged information unless this repository is your own **private** copy.
   - type: input
     id: counterparty
     attributes:

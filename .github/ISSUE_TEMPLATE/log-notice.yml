@@ -8,6 +8,9 @@ body:
       value: |
         When a contract says a window "runs from notice", the monitor spotting a change on a website is **not** that notice.
         Log the real one here so alerts count from the right day. Submitting opens a pull request for someone to merge.
+
+        This repository's forms and outputs are drafts for attorney review — not legal advice. Submitting a form creates no attorney-client relationship.
+        Do not enter confidential or privileged information unless this repository is your own **private** copy.
   - type: input
     id: watch
     attributes:

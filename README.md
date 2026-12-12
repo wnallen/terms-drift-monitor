@@ -29,6 +29,12 @@ Every output from this tool is a draft for attorney review — not legal advice,
 
 This tool does not represent the creator's legal positions: it is a tool. Where a tool includes a checklist item, a suggested framework, a risk flag, or a characterization of case law or regulatory guidance, that is an aid to the reviewing attorney's own analysis, not a statement of the author's view of the law. The law in many of these areas is unsettled and evolving. The attorney using the tool — not the tool, and not the author — is responsible for the legal positions taken in their work product.
 
+No attorney-client relationship is created by using this tool, by copying or forking this repository, or by opening an issue, pull request or security report here or otherwise corresponding with the author or contributors. Do not post confidential or privileged information in this repository.
+
+Do not rely on this tool as your only record of a deadline. It can miss a change, misread a page, or compute a date from an assumption that does not hold for your agreement; the dates it shows are aids for checking against the executed agreement, not determinations. Keep your own calendar and verify every date before acting on it.
+
+The vendors, agreements, people and addresses in the examples, screenshots and tests are fictitious.
+
 ## Using it (no code)
 
 Everything day-to-day happens in three places. None needs a terminal.

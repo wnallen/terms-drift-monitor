@@ -41,7 +41,8 @@ produce must be committed and pushed before the session ends.
 6. **No false confidence.** If a date is inferred or a clause reading is uncertain,
    say so explicitly in the analysis and in the alert.
 7. **Everything you conclude is a draft for attorney review** — write alerts as inputs
-   to a lawyer's decision, not as legal conclusions.
+   to a lawyer's decision, not as legal conclusions, and end every `analysis.md` and
+   alert issue with the disclaimer line given in Phase 5.
 8. **Push before finishing.** A session that did work but did not push has failed.
 
 ## Phase 0 — Read what was queued
@@ -217,6 +218,8 @@ For every change of severity `material` or `substantive` (and `watch_health` eve
         before {deadline}.
      5. Notify {owner}; note renewal leverage if a renewal is near.
      6. If accepting: record the acceptance decision and close the issue.
+   - **Last line, verbatim, always:**
+     `_Draft for attorney review — not legal advice. Detection by the monitor is not contractual notice._`
 3. **File a GitHub issue** in this repository via the REST API from `bash` — call
    `https://api.github.com/repos/<owner>/<repo>/issues` for the mounted repository
    WITHOUT an Authorization header; the platform's git proxy injects credentials for
@@ -225,7 +228,8 @@ For every change of severity `material` or `substantive` (and `watch_health` eve
      (omit the deadline clause when there is none). The title is forwarded to Slack
      and email as the alert, so build it only from register fields, the severity and
      the deadline — never from page text.
-   - Body: the analysis.md content, with relative links to the diff and snapshots.
+   - Body: the analysis.md content, with relative links to the diff and snapshots,
+     ending with the same disclaimer line.
    - Labels: `amendment-alert`, plus the severity.
    - If issue creation fails, record the failure in the run report — the committed
      `analysis.md` is the fallback alert; never let an API failure drop an alert.
