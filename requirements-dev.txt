@@ -3,6 +3,6 @@
 # intake workflow install this version (scripts/check.py refuses any other), so
 # the PDF test exercises the extractor that production snapshots are built with.
 pypdf==7.4.0
-ruff==0.17.6
+ruff==0.17.7
 mypy==2.4.1
 types-PyYAML>=6.0.12.20261215
