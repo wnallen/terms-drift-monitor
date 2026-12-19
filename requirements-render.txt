@@ -3,4 +3,4 @@
 # snapshot's meta (`renderer`), so bumping it re-baselines rendered watches
 # instead of alerting. Install with:
 #   pip install -r requirements-render.txt && playwright install --with-deps chromium
-playwright==1.65.3
+playwright==1.66.0
