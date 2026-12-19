@@ -1068,6 +1068,22 @@ class IntakeTests(DailyTestCase):
         self.assertIn("document.selector", str(cm.exception))
         self.assertEqual(self.paths.register.read_text(), before)
 
+    def test_form_appends_to_a_register_whose_entries_start_at_the_margin(self) -> None:
+        # A hand-written register need not indent its list like the shipped one does.
+        self.write_register(register(rich_watch()))
+        intake.add_watch(self.root, FORM, probe=False)
+        ids = [w["id"] for w in check.load_register(self.paths.register)["watches"]]
+        self.assertEqual(ids, ["acme-dpa", "globex-cloud-inc-subprocessor-list"])
+        self.assertEqual(lint(self.paths.register)[0], [])
+
+    def test_a_register_the_form_cannot_append_to_is_left_untouched(self) -> None:
+        self.write_register(register(rich_watch()) + "defaults2: {}\n")  # `watches` is no longer the last key
+        before = self.paths.register.read_text()
+        with self.assertRaises(intake.IntakeError) as cm:
+            intake.add_watch(self.root, FORM, probe=False)
+        self.assertIn("Nothing was changed", str(cm.exception))
+        self.assertEqual(self.paths.register.read_text(), before)
+
     def test_notice_form_finds_a_watch_by_loose_name_and_shows_the_deadline(self) -> None:
         self.write_register(register(rich_watch()))
         form = "### Which document is the notice about?\n\nAcme DPA\n\n### Date the notice was received\n\n2026-11-02\n\n### How did it arrive?\n\nVendor portal (portal)\n"

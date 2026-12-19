@@ -123,16 +123,36 @@ def right(form: dict[str, str], prefix: str) -> dict[str, Any] | None:
 
 
 def append_yaml(path: Path, list_key: str, entry: dict[str, Any], header: str) -> None:
-    """Append one entry to a top-level YAML list that is the LAST key of the file, keeping every comment."""
-    text = path.read_text(encoding="utf-8") if path.exists() else header
+    """Append one entry to a top-level YAML list that is the LAST key of the file, keeping every comment.
+
+    The entry is indented like the entries already there (a hand-edited register may put its
+    dashes at the margin). If the result does not read back as the old list plus this entry,
+    the file is put back as it was.
+    """
+    existed = path.exists()
+    original = path.read_text(encoding="utf-8") if existed else header
+    text = original
     block = yaml.safe_dump([entry], sort_keys=False, allow_unicode=True, width=92, default_flow_style=False)
     if re.search(rf"^{list_key}:\s*\[\s*\]\s*$", text, re.M):
         text = re.sub(rf"^{list_key}:\s*\[\s*\]\s*$", f"{list_key}:", text, flags=re.M)
-    path.write_text(text.rstrip("\n") + "\n\n" + textwrap.indent(block, "  "), encoding="utf-8")
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    key = re.search(rf"^{list_key}:[^\n]*\n", text, re.M)
+    first = re.search(r"^( *)- ", text[key.end() :], re.M) if key else None
+    indent = first.group(1) if first else "  "
+    path.write_text(text.rstrip("\n") + "\n\n" + textwrap.indent(block, indent), encoding="utf-8")
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except yaml.YAMLError:
+        data = None
     items = data.get(list_key) if isinstance(data, dict) else None
     if not isinstance(items, list) or not items or yaml.safe_load(block)[0] != items[-1]:
-        raise RuntimeError(f"{path.name}: `{list_key}` is not the last top-level key — cannot append safely")
+        if existed:
+            path.write_text(original, encoding="utf-8")
+        else:
+            path.unlink()
+        raise IntakeError(
+            f"`{path.name}` is laid out in a way this form cannot add to safely (`{list_key}` must be its last "
+            "top-level list). Nothing was changed — ask whoever maintains the repository to add the entry by hand."
+        )
 
 
 # --- add-watch ----------------------------------------------------------------
