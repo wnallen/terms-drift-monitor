@@ -60,6 +60,14 @@ body:
     validations:
       required: true
   - type: input
+    id: selector
+    attributes:
+      label: Page element that holds the terms (optional)
+      description: >-
+        For whoever set the monitor up; leave blank if unsure. A simple selector (main, #terms, .legal-body,
+        article.dpa) for the element containing the document, so menus and banners around it are not read as changes.
+      placeholder: "#terms"
+  - type: input
     id: changelog
     attributes:
       label: Vendor's own changelog page (optional)

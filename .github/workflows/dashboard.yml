@@ -49,7 +49,46 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      issues: read
     steps:
+      # Same hold as the daily publish job: what this job builds is delivered to the drive and
+      # to Pages, and the reviewing agent can push to scripts/dashboard.py and scripts/deliver.py.
+      # `deliver` and `deploy` both need this job, so a hold here stops all three.
+      - name: Hold if a security issue is unreviewed
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        env:
+          MONITOR_ACTORS: ${{ vars.MONITOR_ACTORS }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const ACTORS = (process.env.MONITOR_ACTORS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+            // A tripwire issue is recognised by who CREATED it: the workflow's own identity, which
+            // nobody can edit afterwards. Its title and labels are only a second way in — the
+            // reviewing agent has Issues write and could retitle or unlabel an issue to hide it.
+            const BOT = 'github-actions[bot]';
+            const mine = i => !i.pull_request && (
+              i.user?.login === BOT
+              || ((i.title || '').startsWith('SECURITY:') && (i.labels || []).some(l => (l.name || l) === 'security'))
+            );
+            const open = (await github.paginate(github.rest.issues.listForRepo, {
+              owner, repo, state: 'open', per_page: 100,
+            })).filter(mine);
+            if (open.length) {
+              core.setFailed(`On hold: SECURITY issue #${open[0].number} is open. Review the push it names, then close it.`);
+              return;
+            }
+            // An issue the monitor's own account closed has not been reviewed by a person.
+            const since = new Date(Date.now() - 30 * 86400 * 1000).toISOString();
+            const closed = (await github.paginate(github.rest.issues.listForRepo, {
+              owner, repo, state: 'closed', since, per_page: 100, sort: 'updated',
+            })).filter(mine);
+            for (const i of closed) {
+              const { data } = await github.rest.issues.get({ owner, repo, issue_number: i.number });
+              if (ACTORS.includes((data.closed_by?.login || '').toLowerCase())) {
+                core.setFailed(`On hold: SECURITY issue #${i.number} was closed by the monitor's own account (${data.closed_by.login}), not by a person. Reopen and review it.`);
+                return;
+              }
+            }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.event.repository.default_branch }}

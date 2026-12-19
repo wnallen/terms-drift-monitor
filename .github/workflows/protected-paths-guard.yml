@@ -79,15 +79,20 @@ jobs:
 
             // Enumerate every commit in the push (the API caps compare at 250
             // commits; a monitor run pushes one).
+            // Both listings below are capped. Reaching a cap means part of the push was NOT read,
+            // and an unread part is treated as outside the lane: the tripwire fails closed.
+            const COMMIT_PAGES = 5, FILE_PAGES = 30;
             let shas = [];
+            let commitsTruncated = false;
             if (before && before !== EMPTY && !context.payload.deleted) {
               try {
-                for (let page = 1; page <= 5; page++) {
+                for (let page = 1; page <= COMMIT_PAGES; page++) {
                   const { data } = await github.rest.repos.compareCommitsWithBasehead({
                     owner, repo, basehead: `${before}...${after}`, per_page: 100, page,
                   });
                   shas.push(...(data.commits || []).map(c => c.sha));
                   if (!data.commits || data.commits.length < 100) break;
+                  if (page === COMMIT_PAGES) commitsTruncated = true;
                 }
               } catch (e) {
                 core.warning(`compare failed (${e.message}); falling back to payload commits`);
@@ -101,17 +106,20 @@ jobs:
             for (const sha of shas) {
               // getCommit paginates its `files` list; keep reading while pages are full.
               let files = [], commit = null;
-              for (let page = 1; page <= 10; page++) {
+              let filesTruncated = false;
+              for (let page = 1; page <= FILE_PAGES; page++) {
                 const { data } = await github.rest.repos.getCommit({ owner, repo, ref: sha, page, per_page: 100 });
                 commit = commit ?? data;
                 files.push(...(data.files || []));
                 if (!data.files || data.files.length < 100) break;
+                if (page === FILE_PAGES) filesTruncated = true;
               }
               const email = commit.commit?.author?.email || '';
               const fromMonitor = email === MONITOR_EMAIL || pusherIsMonitor;
               if (!fromMonitor && !strict) continue;
               const paths = files.flatMap(f => [f.filename, f.previous_filename].filter(Boolean));
               const bad = paths.filter(f => !LANE.some(p => (p.endsWith('/') ? f.startsWith(p) : f === p)));
+              if (filesTruncated) bad.push(`(more than ${FILE_PAGES * 100} files changed: the rest could not be read)`);
               if (!bad.length) continue;
               if (!fromMonitor) {
                 // Strict mode: a commit that came in through a merged pull request was reviewed by a human.
@@ -120,6 +128,10 @@ jobs:
                 direct++;
               }
               hits.push({ sha, files: [...new Set(bad)] });
+            }
+            if (commitsTruncated && (pusherIsMonitor || strict)) {
+              if (!pusherIsMonitor) direct++;
+              hits.push({ sha: after, files: [`(more than ${COMMIT_PAGES * 100} commits in one push: the rest could not be read)`] });
             }
             if (!hits.length) return;
 

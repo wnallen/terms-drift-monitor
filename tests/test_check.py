@@ -587,6 +587,9 @@ class FetchTests(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp)
 
+        pause = mock.patch.object(check, "CURL_RETRY_PAUSE_S", 0)
+        pause.start()
+        self.addCleanup(pause.stop)
         with mock.patch.object(check.subprocess, "run", wraps=subprocess.run) as run:
             f = check.fetch(f"{base}/legal/dpa", tmp / "raw", tmp / "hdr")
             self.assertTrue(f.ok, f.error)
