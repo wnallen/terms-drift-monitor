@@ -29,7 +29,7 @@ import re
 import sys
 import tempfile
 import textwrap
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +42,7 @@ import clocks
 from registerlib import ROOT, load_register
 from validate_register import ID_RE, lint_report
 
+SELECTOR_FIELD = "page element that holds the terms (optional)"
 BLANK = {"", "_no response_", "none", "n/a"}
 MAX_FIELD = 2000
 
@@ -122,16 +123,36 @@ def right(form: dict[str, str], prefix: str) -> dict[str, Any] | None:
 
 
 def append_yaml(path: Path, list_key: str, entry: dict[str, Any], header: str) -> None:
-    """Append one entry to a top-level YAML list that is the LAST key of the file, keeping every comment."""
-    text = path.read_text(encoding="utf-8") if path.exists() else header
+    """Append one entry to a top-level YAML list that is the LAST key of the file, keeping every comment.
+
+    The entry is indented like the entries already there (a hand-edited register may put its
+    dashes at the margin). If the result does not read back as the old list plus this entry,
+    the file is put back as it was.
+    """
+    existed = path.exists()
+    original = path.read_text(encoding="utf-8") if existed else header
+    text = original
     block = yaml.safe_dump([entry], sort_keys=False, allow_unicode=True, width=92, default_flow_style=False)
     if re.search(rf"^{list_key}:\s*\[\s*\]\s*$", text, re.M):
         text = re.sub(rf"^{list_key}:\s*\[\s*\]\s*$", f"{list_key}:", text, flags=re.M)
-    path.write_text(text.rstrip("\n") + "\n\n" + textwrap.indent(block, "  "), encoding="utf-8")
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    key = re.search(rf"^{list_key}:[^\n]*\n", text, re.M)
+    first = re.search(r"^( *)- ", text[key.end() :], re.M) if key else None
+    indent = first.group(1) if first else "  "
+    path.write_text(text.rstrip("\n") + "\n\n" + textwrap.indent(block, indent), encoding="utf-8")
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except yaml.YAMLError:
+        data = None
     items = data.get(list_key) if isinstance(data, dict) else None
     if not isinstance(items, list) or not items or yaml.safe_load(block)[0] != items[-1]:
-        raise RuntimeError(f"{path.name}: `{list_key}` is not the last top-level key — cannot append safely")
+        if existed:
+            path.write_text(original, encoding="utf-8")
+        else:
+            path.unlink()
+        raise IntakeError(
+            f"`{path.name}` is laid out in a way this form cannot add to safely (`{list_key}` must be its last "
+            "top-level list). Nothing was changed — ask whoever maintains the repository to add the entry by hand."
+        )
 
 
 # --- add-watch ----------------------------------------------------------------
@@ -163,6 +184,8 @@ def build_watch(form: dict[str, str], taken: set[str]) -> dict[str, Any]:
         "url": form["link to the document"].strip(),
         "format": fmt,
     }
+    if fmt == "html" and form.get(SELECTOR_FIELD):
+        doc["selector"] = form[SELECTOR_FIELD].strip().strip("`")
     if form.get("vendor's own changelog page (optional)"):
         doc["change_log_url"] = form["vendor's own changelog page (optional)"].strip()
     inc: dict[str, Any] = {"agreement": one_line(form["agreement that incorporates it"])}
@@ -215,7 +238,7 @@ def add_watch(root: Path, body: str, *, probe: bool = True) -> tuple[str, str]:
             )
             url_ok = not lint_report(trial).errors
             if url_ok:
-                res = check.probe(paths, doc["url"], doc["format"], None, Path(tmp))
+                res = check.probe(paths, doc["url"], doc["format"], doc.get("selector"), Path(tmp))
                 if not res["ok"]:
                     reading = f"⚠️ A test fetch failed (`{res['error']}`). The watch is added anyway; if the daily check also fails you will be told."
                 elif res["thin"]:
@@ -312,9 +335,14 @@ def log_notice(root: Path, body: str) -> tuple[str, str]:
     for label in ("which document is the notice about?", "date the notice was received", "how did it arrive?"):
         if not form.get(label):
             raise IntakeError(f"**{label.capitalize()}** is required.")
-    watch = find_watch(load_register(paths.register), form["which document is the notice about?"])
+    reg = load_register(paths.register)
+    watch = find_watch(reg, form["which document is the notice about?"])
     received = parse_date(form["date the notice was received"], "Date the notice was received")
-    if received is None or received > date.today():
+    # "Today" where the lawyers are, not where the runner is (UTC): a notice received this
+    # morning in Sydney is not in the future.
+    tz = (reg.get("defaults") or {}).get("timezone") if isinstance(reg.get("defaults"), dict) else None
+    today = clocks.local_date(datetime.now(timezone.utc).isoformat(), tz) or date.today()
+    if received is None or received > today:
         raise IntakeError("**Date the notice was received** cannot be in the future.")
     channel = code(form["how did it arrive?"])
     if channel not in clocks.NOTICE_CHANNELS:

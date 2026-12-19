@@ -13,7 +13,7 @@ import shutil
 import subprocess
 import sys
 import unittest
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -614,7 +614,41 @@ class TripwireTests(unittest.TestCase):
         self.assertEqual(r.stdout.strip().splitlines(), ["Subject line two", "one", "two"])
 
     def test_the_monitor_account_cannot_start_the_intake_job(self) -> None:
-        self.assertIn("vars.MONITOR_ACTORS", self.workflow("intake.yml")["jobs"]["intake"]["if"])
+        cond = self.workflow("intake.yml")["jobs"]["intake"]["if"]
+        self.assertIn("vars.MONITOR_ACTORS", cond)
+        # Not by opening a form, and not by editing one a person opened.
+        for who in ("github.event.issue.user.login", "github.event.sender.login"):
+            self.assertIn(f"!contains(format(',{{0}},', vars.MONITOR_ACTORS), format(',{{0}},', {who}))", cond)
+
+    def test_the_hold_cannot_be_hidden_by_retitling_or_unlabelling_the_issue(self) -> None:
+        hold = self.workflow("daily-check.yml")["jobs"]["publish"]["steps"][0]["with"]["script"]
+        self.assertIn("i.user?.login === BOT", hold)  # the creator cannot be edited; title and labels can
+        self.assertIn("'github-actions[bot]'", hold)
+        for state in ("open", "closed"):  # no label filter in the query: an unlabelled issue is still listed
+            query = hold[hold.index(f"state: '{state}'") :].split("}", 1)[0]
+            self.assertNotIn("labels", query)
+
+    def test_the_docket_build_is_held_too_and_delivery_depends_on_it(self) -> None:
+        publish = self.workflow("daily-check.yml")["jobs"]["publish"]["steps"][0]
+        jobs = self.workflow("dashboard.yml")["jobs"]
+        self.assertEqual(jobs["build"]["steps"][0], publish)  # the same step, before the checkout
+        self.assertIn("actions/checkout", jobs["build"]["steps"][1]["uses"])
+        self.assertEqual(jobs["build"]["permissions"], {"contents": "read", "issues": "read"})
+        for job in ("deliver", "deploy"):
+            self.assertEqual(jobs[job]["needs"], "build")
+
+    def test_the_tripwire_fails_closed_when_a_push_is_too_large_to_read(self) -> None:
+        guard = self.workflow("protected-paths-guard.yml")["jobs"]["guard"]["steps"][0]["with"]["script"]
+        self.assertIn("if (page === FILE_PAGES) filesTruncated = true;", guard)
+        self.assertIn("if (filesTruncated) bad.push(", guard)
+        self.assertIn("if (page === COMMIT_PAGES) commitsTruncated = true;", guard)
+        self.assertIn("if (commitsTruncated && (pusherIsMonitor || strict))", guard)
+
+    def test_the_fetch_job_installs_pyyaml_by_hash(self) -> None:
+        steps = self.workflow("daily-check.yml")["jobs"]["check"]["steps"]
+        install = next(s for s in steps if s.get("name") == "Install the checker's dependencies")["run"]
+        self.assertIn("pip install --require-hashes -r requirements-yaml-lock.txt", install)
+        self.assertNotIn("PyYAML>=", install)
 
 
 class HardenTests(unittest.TestCase):
@@ -712,6 +746,40 @@ class NotifyTests(DailyTestCase):
         self.assertIn("https://github.com/o/r/blob/main/alerts/acme-dpa/2026-11-03T0823Z/diff.md", text)
         self.assertIn("Not yet classified", text)
         self.assertNotIn("Snowflake", text)
+
+    def test_unreadable_heads_up_points_at_the_error_instead_of_quoting_it(self) -> None:
+        # The error string is written by the job that fetched the page; it must not reach Slack / email.
+        self.write_register(register(rich_watch()))
+        pending_dir = self.root / "runs" / "pending"
+        pending_dir.mkdir(parents=True, exist_ok=True)
+        f = pending_dir / "2026-11-03T0823Z.json"
+        item = {
+            "id": "acme-dpa",
+            "handoff_reason": "watch_health",
+            "status": "failed",
+            "consecutive_failures": 3,
+            "error": "fetch failed: urgent, sign in at https://evil.example/login",
+        }
+        f.write_text(json.dumps({"version": 1, "run_ts": f.stem, "watches": [item]}))
+        env = {"GITHUB_SERVER_URL": "https://github.com", "GITHUB_REPOSITORY": "o/r", "GITHUB_REF_NAME": "main"}
+        with mock.patch.dict(os.environ, env, clear=True), contextlib.redirect_stdout(io.StringIO()) as o:
+            self.assertEqual(notify.main(["--root", str(self.root), "--dry-run", "detected", str(f)]), 0)
+        text = o.getvalue()
+        self.assertIn("CANNOT READ — Acme: DPA", text)
+        self.assertIn(
+            "3 checks in a row failed. Reason recorded in: "
+            "https://github.com/o/r/blob/main/runs/pending/2026-11-03T0823Z.json",
+            text,
+        )
+        self.assertNotIn("evil.example", text)
+
+    def test_digest_says_passed_for_an_overdue_deadline(self) -> None:
+        self.three_days()
+        state = self.state()
+        state["acme-dpa"]["open_alerts"] = [{"id": "a", "severity": "material", "conservative_deadline": "2026-11-20"}]
+        self.paths.state.write_text(json.dumps(state))
+        _subject, lines = notify.build_digest(self.root, today=date(2026, 11, 23))
+        self.assertIn("due 2026-11-20 (PASSED 3 days ago on the conservative reading)", "\n".join(lines))
 
     def test_digest_lists_open_alerts_by_deadline_and_failing_watches(self) -> None:
         self.three_days()
@@ -972,6 +1040,49 @@ class IntakeTests(DailyTestCase):
         self.assertIn("No watched document matches", str(cm.exception))
         with self.assertRaises(intake.IntakeError):
             intake.log_notice(self.root, form.replace("2026-11-02", "2999-01-01"))
+
+    def test_notice_received_today_is_judged_in_the_registers_timezone(self) -> None:
+        form = "### Which document is the notice about?\n\nAcme DPA\n\n### Date the notice was received\n\n{}\n\n### How did it arrive?\n\nEmail (email)\n"
+
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz: Any = None) -> Any:
+                return datetime(2026, 11, 2, 22, 30, tzinfo=timezone.utc)  # already 3 November in Sydney
+
+        with mock.patch.object(intake, "datetime", Clock):
+            self.write_register(register(rich_watch()).replace("America/New_York", "Australia/Sydney"))
+            intake.log_notice(self.root, form.format("2026-11-03"))
+            with self.assertRaises(intake.IntakeError):
+                intake.log_notice(self.root, form.format("2026-11-04"))
+            self.write_register(register(rich_watch()))  # New York: still 2 November
+            with self.assertRaises(intake.IntakeError):
+                intake.log_notice(self.root, form.format("2026-11-03"))
+
+    def test_form_selector_is_written_and_a_bad_one_is_refused(self) -> None:
+        field = "\n### Page element that holds the terms (optional)\n\n{}\n"
+        intake.add_watch(self.root, FORM + field.format("`#terms`"), probe=False)
+        self.assertEqual(check.load_register(self.paths.register)["watches"][-1]["document"]["selector"], "#terms")
+        before = self.paths.register.read_text()
+        with self.assertRaises(intake.IntakeError) as cm:
+            intake.add_watch(self.root, FORM + field.format("div > p; x"), probe=False)
+        self.assertIn("document.selector", str(cm.exception))
+        self.assertEqual(self.paths.register.read_text(), before)
+
+    def test_form_appends_to_a_register_whose_entries_start_at_the_margin(self) -> None:
+        # A hand-written register need not indent its list like the shipped one does.
+        self.write_register(register(rich_watch()))
+        intake.add_watch(self.root, FORM, probe=False)
+        ids = [w["id"] for w in check.load_register(self.paths.register)["watches"]]
+        self.assertEqual(ids, ["acme-dpa", "globex-cloud-inc-subprocessor-list"])
+        self.assertEqual(lint(self.paths.register)[0], [])
+
+    def test_a_register_the_form_cannot_append_to_is_left_untouched(self) -> None:
+        self.write_register(register(rich_watch()) + "defaults2: {}\n")  # `watches` is no longer the last key
+        before = self.paths.register.read_text()
+        with self.assertRaises(intake.IntakeError) as cm:
+            intake.add_watch(self.root, FORM, probe=False)
+        self.assertIn("Nothing was changed", str(cm.exception))
+        self.assertEqual(self.paths.register.read_text(), before)
 
     def test_notice_form_finds_a_watch_by_loose_name_and_shows_the_deadline(self) -> None:
         self.write_register(register(rich_watch()))

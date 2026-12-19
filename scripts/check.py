@@ -67,8 +67,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -85,6 +87,8 @@ from validate_register import ID_RE, STATUSES, LintReport, lint_report
 
 USER_AGENT = "TermsDriftMonitor/1.0"
 CURL_TIMEOUT_S = 60
+CURL_RETRY_PAUSE_S = 3  # an immediate retry meets the same blip; a short pause often does not
+FETCH_WORKERS = 4
 CURL_MAX_BYTES = 25 * 1024 * 1024  # a terms document is KB, not tens of MB; beyond this it is a fetch failure
 NORMALIZER_TIMEOUT_S = 120
 # RUN_TS is a path segment under snapshots/<id>/ — it must be exactly the skill's
@@ -376,7 +380,9 @@ def fetch(url: str, raw_path: Path, hdr_path: Path) -> Fetched:
         "-D", str(hdr_path), "-w", "%{url_effective}", "-o", str(raw_path), url,
     ]  # fmt: skip
     error = "unknown"
-    for _attempt in range(2):
+    for attempt in range(2):
+        if attempt:
+            time.sleep(CURL_RETRY_PAUSE_S)
         try:
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=CURL_TIMEOUT_S + 15, check=False)
         except FileNotFoundError:
@@ -890,10 +896,17 @@ def cmd_run(paths: Paths, args: argparse.Namespace) -> dict[str, Any]:
     elif not args.no_prune:
         out["prune_error"] = "origin remote is not a github.com URL — alerts not pruned"
 
-    results = []
+    # Fetching is waiting on other people's servers, so a few watches run at once: one site
+    # that hangs to its timeout then costs the run its own minutes, not everyone's. Each
+    # worker touches only its own watch's files and its own state entry; the entries are
+    # created first so the state file can be written while the others are still running.
     for w in active:
-        results.append(process_watch(paths, w, state, run_ts, work_dir))
-        save_state(paths.state, state)  # persist after every watch so a crash loses nothing
+        state_entry(state, str(w["id"]))
+    results = []
+    with ThreadPoolExecutor(max_workers=max(1, min(FETCH_WORKERS, len(active)))) as pool:
+        for result in pool.map(lambda w: process_watch(paths, w, state, run_ts, work_dir), active):
+            results.append(result)  # in register order, whatever order they finished in
+            save_state(paths.state, state)  # persist as results arrive so a crash loses little
     save_state(paths.state, state)
     out["notice_log_errors"] = add_clocks(paths, active, results)
     out.update(watches=results, invalid=invalid, skipped=skipped, summary=summarize(results, invalid, skipped))

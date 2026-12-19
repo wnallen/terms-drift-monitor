@@ -35,6 +35,7 @@ import argparse
 import contextlib
 import json
 import os
+import re
 import smtplib
 import ssl
 import sys
@@ -48,6 +49,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from registerlib import ROOT, load_register
 
+RUN_TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{4}Z$")
 FOOTER = "Draft for attorney review — not legal advice. Detection by the monitor is not contractual notice."
 
 
@@ -139,7 +141,13 @@ def build_detected(root: Path, pending: dict[str, Any]) -> tuple[str, list[str]]
         w = watches.get(str(item.get("id")), {})
         doc = w.get("document") or {}
         lines.append(f"CANNOT READ — {w.get('counterparty', item.get('id'))}: {doc.get('title', '')}")
-        lines.append(f"{item.get('consecutive_failures')} checks in a row failed: {item.get('error')}")
+        # The error string comes from the job that fetched the page (curl, the browser, the
+        # parser) and can echo what a server sent, so it stays in the repository: say where.
+        where = link(f"runs/pending/{item['detected_run_ts']}.json") if item.get("detected_run_ts") else None
+        lines.append(
+            f"{item.get('consecutive_failures')} checks in a row failed."
+            + (f" Reason recorded in: {where}" if where else " The reason is recorded in runs/pending/.")
+        )
         lines.append(
             f"Until fixed this document is NOT being monitored. A terms page that moved is itself worth a look: {doc.get('url', '')}"
         )
@@ -203,7 +211,9 @@ def build_digest(root: Path, today: date | None = None) -> tuple[str, list[str]]
             due = a.get("conservative_deadline")
             left = ""
             with contextlib.suppress(ValueError):
-                left = f" ({(date.fromisoformat(str(due)[:10]) - today).days} days)" if due else ""
+                if due:
+                    n = (date.fromisoformat(str(due)[:10]) - today).days
+                    left = f" ({n} days)" if n >= 0 else f" (PASSED {-n} days ago on the conservative reading)"
             lines.append(
                 f"• {w.get('counterparty', wid)} — {(w.get('document') or {}).get('title', '')}: [{a.get('severity')}] due {due or 'no deadline'}{left} {a.get('issue_url') or ''}".rstrip()
             )
@@ -294,7 +304,12 @@ def main(argv: list[str] | None = None) -> int:
         merged: dict[str, Any] = {"watches": [], "notice_log_errors": []}
         for f in args.pending:
             data = json.loads(Path(f).read_text(encoding="utf-8"))
-            merged["watches"].extend(data.get("watches") or [])
+            stem = Path(f).stem
+            merged["watches"].extend(
+                {**w, "detected_run_ts": stem} if RUN_TS_RE.match(stem) else w
+                for w in data.get("watches") or []
+                if isinstance(w, dict)
+            )
             merged["notice_log_errors"].extend(
                 e for e in data.get("notice_log_errors") or [] if e not in merged["notice_log_errors"]
             )

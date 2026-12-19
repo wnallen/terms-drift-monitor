@@ -23,10 +23,12 @@ jobs:
   intake:
     # Only people who already have access to the repository can change what is watched —
     # and never the monitor's own machine account (repository variable MONITOR_ACTORS),
-    # which is a collaborator too: the agent must not be able to start this job.
+    # which is a collaborator too: the agent must not be able to start this job, whether by
+    # opening a form or by EDITING one a person opened (the sender is whoever fired the event).
     if: >-
       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.issue.author_association)
       && !contains(format(',{0},', vars.MONITOR_ACTORS), format(',{0},', github.event.issue.user.login))
+      && !contains(format(',{0},', vars.MONITOR_ACTORS), format(',{0},', github.event.sender.login))
       && github.event.issue.state == 'open'
       && (contains(github.event.issue.labels.*.name, 'watch-request')
           || contains(github.event.issue.labels.*.name, 'vendor-notice')
