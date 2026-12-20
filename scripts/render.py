@@ -35,6 +35,14 @@ NAV_TIMEOUT_MS = 45_000
 SETTLE_TIMEOUT_MS = 15_000
 MAX_HTML_BYTES = 25 * 1024 * 1024
 USER_AGENT = "Mozilla/5.0 (compatible; TermsDriftMonitor/1.0; headless)"
+# The curl path refuses any non-https redirect (`--proto-redir =https`); the browser
+# path must match it, so an https page cannot silently downgrade to http. data:/blob:
+# stay allowed for JavaScript that builds content locally without leaving the page.
+ALLOWED_SCHEMES = ("https", "data", "blob")
+
+
+def scheme_allowed(url: str) -> bool:
+    return url.split(":", 1)[0].lower() in ALLOWED_SCHEMES
 
 
 def renderer_id() -> str:
@@ -55,8 +63,7 @@ def render(url: str, out_path: str) -> dict[str, str]:
             page = ctx.new_page()
 
             def guard(route):
-                scheme = route.request.url.split(":", 1)[0].lower()
-                if scheme in ("http", "https", "data", "blob"):
+                if scheme_allowed(route.request.url):
                     route.continue_()
                 else:
                     route.abort()
@@ -65,6 +72,10 @@ def render(url: str, out_path: str) -> dict[str, str]:
             response = page.goto(url, wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
             if response is not None and response.status >= 400:
                 raise RuntimeError(f"HTTP {response.status}")
+            # Mirror curl's --proto-redir =https: a redirect that lands off https is a failure,
+            # never a snapshot of the downgraded page (registered URLs are always https).
+            if not page.url.lower().startswith("https://"):
+                raise RuntimeError("navigation left https")
             # A page that never goes network-idle still has a DOM worth reading.
             with contextlib.suppress(Exception):
                 page.wait_for_load_state("networkidle", timeout=SETTLE_TIMEOUT_MS)

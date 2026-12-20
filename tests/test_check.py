@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import check  # noqa: E402
+import render  # noqa: E402
 
 PAGE_V1 = b"<html><body><nav>menu</nav><main><h1>DPA</h1><p>Effective: 1 Jan 2025</p><h2>1. Scope</h2><p>Clause one.</p><h2>2. Subprocessors</h2><p>AWS (US).</p></main></body></html>"
 PAGE_V2 = PAGE_V1.replace(b"AWS (US).", b"AWS (US). Snowflake (EU).")
@@ -671,6 +672,20 @@ class HelperTests(unittest.TestCase):
             self.assertIn("0 checked", r.stderr)
             self.assertTrue((work / "worklist.json").exists())
             self.assertEqual(json.loads((root / "register" / "watch-state.json").read_text()), {})
+
+
+class RenderGuardTests(unittest.TestCase):
+    def test_browser_fetch_refuses_non_https_like_curl(self) -> None:
+        # The browser route guard must match curl's --proto-redir =https: an https page
+        # that redirects or pulls a sub-resource over http is refused, not snapshotted.
+        self.assertTrue(render.scheme_allowed("https://trust.globex.example/subprocessors"))
+        self.assertFalse(render.scheme_allowed("http://trust.globex.example/subprocessors"))
+        self.assertFalse(render.scheme_allowed("ftp://trust.globex.example/x"))
+        self.assertFalse(render.scheme_allowed("file:///etc/passwd"))
+        # data:/blob: stay allowed for JavaScript that builds content locally.
+        self.assertTrue(render.scheme_allowed("data:text/html,<p>hi</p>"))
+        self.assertTrue(render.scheme_allowed("blob:https://trust.globex.example/9f2c"))
+        self.assertNotIn("http", render.ALLOWED_SCHEMES)
 
 
 if __name__ == "__main__":
