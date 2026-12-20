@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="260" viewBox="0 0 1200 260" role="img" aria-label="Terms Drift Monitor">
+  <defs>
+    <style>.t { font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }</style>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1b3a5e"/>
+      <stop offset="1" stop-color="#0b1a2d"/>
+    </linearGradient>
+    <linearGradient id="field" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#102a46"/>
+      <stop offset="1" stop-color="#0d2039"/>
+    </linearGradient>
+  </defs>
+
+  <!-- field -->
+  <rect width="1200" height="260" fill="url(#field)"/>
+  <rect width="1200" height="4" fill="#d8a657"/>
+
+  <!-- faint oversized brandmark, right -->
+  <g opacity="0.06" fill="none" stroke="#ffffff" stroke-width="4">
+    <rect x="968" y="58" width="104" height="134" rx="14"/>
+    <rect x="1016" y="86" width="104" height="134" rx="14"/>
+  </g>
+
+  <!-- logomark tile -->
+  <rect x="72" y="82" width="96" height="96" rx="22" fill="url(#tile)" stroke="#2c4e74" stroke-width="1"/>
+  <!-- ghost (drifted) page -->
+  <rect x="97" y="99" width="40" height="52" rx="5" fill="#ffffff" opacity="0.28"/>
+  <!-- front page -->
+  <rect x="109" y="109" width="40" height="52" rx="5" fill="#ffffff"/>
+  <rect x="115" y="121" width="28" height="3" rx="1.5" fill="#b9cadf"/>
+  <rect x="115" y="130" width="28" height="3" rx="1.5" fill="#d8a657"/>
+  <rect x="115" y="139" width="20" height="3" rx="1.5" fill="#b9cadf"/>
+  <rect x="115" y="148" width="24" height="3" rx="1.5" fill="#b9cadf"/>
+  <!-- change marker -->
+  <circle cx="147" cy="110" r="5" fill="#d8a657" stroke="#0d2039" stroke-width="1.5"/>
+
+  <!-- wordmark -->
+  <text class="t" x="200" y="120" font-size="46" font-weight="600" fill="#ffffff" letter-spacing="0.5">Terms Drift Monitor</text>
+  <rect x="202" y="140" width="118" height="3" fill="#d8a657"/>
+  <text class="t" x="202" y="178" font-size="21" fill="#a6bace">Catch unilateral amendments to the terms your contracts incorporate</text>
+  <text class="t" x="202" y="207" font-size="21" fill="#a6bace">&#8212; before the notice or objection window closes.</text>
+</svg>
