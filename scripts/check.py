@@ -391,6 +391,11 @@ def fetch(url: str, raw_path: Path, hdr_path: Path) -> Fetched:
             error = "curl timed out"
             continue
         if r.returncode == 0 and raw_path.exists():
+            # curl --max-filesize only aborts when the size is known up front; a chunked or
+            # close-delimited response with no Content-Length slips past it and would then be
+            # read whole into memory by normalize.py. Enforce the cap on what actually landed.
+            if raw_path.stat().st_size > CURL_MAX_BYTES:
+                return Fetched(False, error=f"document exceeds {CURL_MAX_BYTES} bytes")
             try:
                 headers = hdr_path.read_text(encoding="utf-8", errors="replace")
             except OSError:
