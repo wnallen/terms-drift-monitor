@@ -781,6 +781,18 @@ class NotifyTests(DailyTestCase):
         _subject, lines = notify.build_digest(self.root, today=date(2026, 11, 23))
         self.assertIn("due 2026-11-20 (PASSED 3 days ago on the conservative reading)", "\n".join(lines))
 
+    def test_digest_survives_a_malformed_state_entry(self) -> None:
+        # The weekly digest is the proof-of-life message; a single non-dict state entry
+        # for an active watch must not crash it the way the other fields already guard against.
+        self.three_days()
+        state = self.state()
+        state["acme-dpa"] = "corrupted-not-a-dict"
+        self.paths.state.write_text(json.dumps(state))
+        _subject, lines = notify.build_digest(self.root, today=date(2026, 11, 23))
+        text = "\n".join(lines)
+        self.assertIn("Oldest last check: never", text)
+        self.assertIn("No baseline yet: acme-dpa", text)
+
     def test_digest_lists_open_alerts_by_deadline_and_failing_watches(self) -> None:
         self.three_days()
         state = self.state()
