@@ -1015,6 +1015,27 @@ class IntakeTests(DailyTestCase):
         self.assertEqual(ids[-2:], ["globex-cloud-inc-subprocessor-list", "globex-cloud-inc-subprocessor-list-2"])
         self.assertEqual(lint(self.paths.register)[0], [])
 
+    def test_free_text_document_type_yields_a_valid_id_not_an_endless_loop(self) -> None:
+        # The intake job re-runs on EDITED issues, so the document type can arrive as free
+        # text with no bracket code (e.g. "Privacy policy") or odd characters. new_id must
+        # slugify it into a valid id rather than spin in the dedup loop until the CI timeout;
+        # the unknown type is then rejected with a fixable message, not a silent hang.
+        self.assertEqual(
+            intake.new_id("Globex Cloud, Inc.", "privacy policy", set()), "globex-cloud-inc-privacy-policy"
+        )
+        # The register codes (underscores) still map exactly as before.
+        self.assertEqual(
+            intake.new_id("Globex Cloud, Inc.", "subprocessor_list", set()), "globex-cloud-inc-subprocessor-list"
+        )
+        self.assertTrue(intake.ID_RE.match(intake.new_id("A/B & C!", "weird type (XX)", set())))
+        before = self.paths.register.read_text()
+        with self.assertRaises(intake.IntakeError) as cm:
+            intake.add_watch(
+                self.root, FORM.replace("Subprocessor list (subprocessor_list)", "Privacy policy"), probe=False
+            )
+        self.assertIn("document.type", str(cm.exception))
+        self.assertEqual(self.paths.register.read_text(), before)
+
     def test_yaml_in_a_field_stays_a_string(self) -> None:
         hostile = FORM.replace("Globex MSA", "MSA\n  status: retired\n- id: injected")
         intake.add_watch(self.root, hostile, probe=False)

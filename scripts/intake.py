@@ -96,7 +96,7 @@ def slug(text: str) -> str:
 
 
 def new_id(counterparty: str, doc_type: str, taken: set[str]) -> str:
-    base = f"{slug(counterparty)[:40].strip('-') or 'watch'}-{doc_type.replace('_', '-')}"[:60].strip("-")
+    base = f"{slug(counterparty)[:40].strip('-') or 'watch'}-{slug(doc_type) or 'other'}"[:60].strip("-")
     candidate, n = base, 2
     while candidate in taken or not ID_RE.match(candidate):
         candidate, n = f"{base[:56]}-{n}", n + 1
