@@ -687,6 +687,44 @@ class RenderGuardTests(unittest.TestCase):
         self.assertTrue(render.scheme_allowed("blob:https://trust.globex.example/9f2c"))
         self.assertNotIn("http", render.ALLOWED_SCHEMES)
 
+    def test_hop_off_https_after_load_is_refused_not_snapshotted(self) -> None:
+        # A page that starts on https but hops to http *after* load (location.href /
+        # meta refresh) must fail, not have Chromium's error page saved as a success.
+        # The guard has to run after the settle wait for this to be caught.
+        class FakePage:
+            def __init__(self) -> None:
+                self.url = "https://trust.globex.example/subprocessors"
+
+            def route(self, _pattern: str, _handler: Any) -> None:
+                pass
+
+            def goto(self, _url: str, **_kw: Any) -> Any:
+                return mock.Mock(status=200)
+
+            def wait_for_load_state(self, *_a: Any, **_kw: Any) -> None:
+                # The script/meta-refresh hop lands the tab on Chromium's error page.
+                self.url = "chrome-error://chromewebdata/"
+
+            def content(self) -> str:  # pragma: no cover - must never be reached
+                raise AssertionError("content() read after the page left https")
+
+        page = FakePage()
+        browser = mock.Mock()
+        browser.new_context.return_value.new_page.return_value = page
+        chromium = mock.Mock()
+        chromium.launch.return_value = browser
+        pw = mock.MagicMock()
+        pw.__enter__.return_value = mock.Mock(chromium=chromium)
+        fake_api = mock.Mock()
+        fake_api.sync_playwright.return_value = pw
+
+        out = Path(tempfile.mkdtemp()) / "page.html"
+        with mock.patch.dict(sys.modules, {"playwright.sync_api": fake_api}):
+            with self.assertRaises(RuntimeError) as cm:
+                render.render("https://trust.globex.example/subprocessors", str(out))
+        self.assertIn("navigation left https", str(cm.exception))
+        self.assertFalse(out.exists(), "no error-page snapshot should be written")
+
 
 if __name__ == "__main__":
     unittest.main()

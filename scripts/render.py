@@ -72,13 +72,16 @@ def render(url: str, out_path: str) -> dict[str, str]:
             response = page.goto(url, wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
             if response is not None and response.status >= 400:
                 raise RuntimeError(f"HTTP {response.status}")
-            # Mirror curl's --proto-redir =https: a redirect that lands off https is a failure,
-            # never a snapshot of the downgraded page (registered URLs are always https).
-            if not page.url.lower().startswith("https://"):
-                raise RuntimeError("navigation left https")
             # A page that never goes network-idle still has a DOM worth reading.
             with contextlib.suppress(Exception):
                 page.wait_for_load_state("networkidle", timeout=SETTLE_TIMEOUT_MS)
+            # Mirror curl's --proto-redir =https: a redirect that lands off https is a failure,
+            # never a snapshot of the downgraded page (registered URLs are always https).
+            # Checked after the settle, so a script or meta-refresh hop off https after load
+            # is caught too — otherwise the tab lands on chrome-error:// and that error page
+            # gets snapshotted as a successful fetch, which can raise a false drift alert.
+            if not page.url.lower().startswith("https://"):
+                raise RuntimeError("navigation left https")
             html = page.content().encode("utf-8")
             if len(html) > MAX_HTML_BYTES:
                 raise RuntimeError(f"rendered page exceeds {MAX_HTML_BYTES} bytes")
