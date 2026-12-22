@@ -38,6 +38,7 @@ USER_AGENT = "Mozilla/5.0 (compatible; TermsDriftMonitor/1.0; headless)"
 # The curl path refuses any non-https redirect (`--proto-redir =https`); the browser
 # path must match it, so an https page cannot silently downgrade to http. data:/blob:
 # stay allowed for JavaScript that builds content locally without leaving the page.
+# That covers the whole redirect chain, not only where it ends (see watch_redirects).
 ALLOWED_SCHEMES = ("https", "data", "blob")
 
 
@@ -69,6 +70,26 @@ def render(url: str, out_path: str) -> dict[str, str]:
                     route.abort()
 
             page.route("**/*", guard)
+
+            # The route guard never sees the later hops of a server redirect: Playwright hands
+            # it only the first request of a chain. So https -> http -> https would go out in
+            # the clear, come back on https, and pass the final-URL check below — where curl's
+            # --proto-redir =https stops at the http hop. Every hop does raise a request event.
+            insecure_hops: list[bool] = []
+
+            def watch_redirects(request):
+                if request.redirected_from is None or scheme_allowed(request.url):
+                    return
+                if not request.is_navigation_request():
+                    return
+                try:
+                    in_main_frame = request.frame == page.main_frame
+                except Exception:  # the frame of a navigation request is not always available
+                    in_main_frame = True
+                if in_main_frame:
+                    insecure_hops.append(True)
+
+            page.on("request", watch_redirects)
             response = page.goto(url, wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
             if response is not None and response.status >= 400:
                 raise RuntimeError(f"HTTP {response.status}")
@@ -80,6 +101,8 @@ def render(url: str, out_path: str) -> dict[str, str]:
             # Checked after the settle, so a script or meta-refresh hop off https after load
             # is caught too — otherwise the tab lands on chrome-error:// and that error page
             # gets snapshotted as a successful fetch, which can raise a false drift alert.
+            if insecure_hops:
+                raise RuntimeError("navigation was redirected through a non-https URL")
             if not page.url.lower().startswith("https://"):
                 raise RuntimeError("navigation left https")
             html = page.content().encode("utf-8")

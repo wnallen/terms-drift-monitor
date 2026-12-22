@@ -698,6 +698,9 @@ class RenderGuardTests(unittest.TestCase):
             def route(self, _pattern: str, _handler: Any) -> None:
                 pass
 
+            def on(self, _event: str, _handler: Any) -> None:
+                pass
+
             def goto(self, _url: str, **_kw: Any) -> Any:
                 return mock.Mock(status=200)
 
@@ -726,6 +729,70 @@ class RenderGuardTests(unittest.TestCase):
             render.render("https://trust.globex.example/subprocessors", str(out))
         self.assertIn("navigation left https", str(cm.exception))
         self.assertFalse(out.exists(), "no error-page snapshot should be written")
+
+    def _render_with_hops(self, hops: list[tuple[str, bool, bool]]) -> Path:
+        """Run render() against a fake page that ends on https after the given redirect
+        hops: (url, is a navigation request, is in the main frame)."""
+
+        class FakePage:
+            main_frame = object()
+
+            def __init__(self) -> None:
+                self.url = "https://trust.globex.example/subprocessors"
+                self.handlers: dict[str, Any] = {}
+
+            def route(self, _pattern: str, _handler: Any) -> None:
+                pass  # as in Playwright, the route handler is never offered a redirect hop
+
+            def on(self, event: str, handler: Any) -> None:
+                self.handlers[event] = handler
+
+            def goto(self, _url: str, **_kw: Any) -> Any:
+                for url, navigation, main in hops:
+                    request = mock.Mock(url=url, redirected_from=mock.Mock())
+                    request.is_navigation_request.return_value = navigation
+                    request.frame = self.main_frame if main else object()
+                    self.handlers["request"](request)
+                return mock.Mock(status=200)
+
+            def wait_for_load_state(self, *_a: Any, **_kw: Any) -> None:
+                pass
+
+            def content(self) -> str:
+                return "<html><body>terms</body></html>"
+
+        browser = mock.Mock()
+        browser.new_context.return_value.new_page.return_value = FakePage()
+        chromium = mock.Mock()
+        chromium.launch.return_value = browser
+        pw = mock.MagicMock()
+        pw.__enter__.return_value = mock.Mock(chromium=chromium)
+        fake_api = mock.Mock()
+        fake_api.sync_playwright.return_value = pw
+
+        out = Path(tempfile.mkdtemp()) / "page.html"
+        with mock.patch.dict(sys.modules, {"playwright.sync_api": fake_api}):
+            render.render("https://trust.globex.example/subprocessors", str(out))
+        return out
+
+    def test_redirect_chain_through_http_is_refused_even_when_it_ends_on_https(self) -> None:
+        # https -> http -> https: the final URL is https, so only the hop itself gives it away.
+        # curl refuses this chain (--proto-redir =https); the browser path must too.
+        with self.assertRaises(RuntimeError) as cm:
+            self._render_with_hops(
+                [("http://trust.globex.example/hop", True, True), ("https://trust.globex.example/final", True, True)]
+            )
+        self.assertIn("redirected through a non-https URL", str(cm.exception))
+
+    def test_https_only_redirect_chain_and_other_frames_still_render(self) -> None:
+        out = self._render_with_hops(
+            [
+                ("https://www.globex.example/subprocessors", True, True),
+                ("http://ads.example/frame", True, False),  # an embedded frame is not the document
+                ("http://cdn.example/pixel.png", False, True),  # nor is a sub-resource
+            ]
+        )
+        self.assertTrue(out.exists())
 
 
 class CurlSizeCapTests(unittest.TestCase):
