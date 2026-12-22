@@ -24,6 +24,10 @@ CONFIG_PATH = ROOT / "config" / "anthropic.json"
 
 
 def main() -> None:
+    unknown = [a for a in sys.argv[1:] if a != "--no-follow"]
+    if unknown:  # --help included: never start a paid session because of a mistyped flag
+        print(__doc__)
+        sys.exit(0 if unknown == ["--help"] or unknown == ["-h"] else 2)
     if not CONFIG_PATH.exists():
         sys.exit("config/anthropic.json not found — run scripts/setup.py first.")
     ids = json.loads(CONFIG_PATH.read_text())

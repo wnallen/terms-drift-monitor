@@ -16,6 +16,12 @@ on:
       body:
         type: string
         required: true
+      quote:
+        description: >-
+          Text this workflow's caller did not write (an issue title). Shown after the subject and as
+          the first line, with links and addresses made inert.
+        type: string
+        default: ""
 
 permissions: {}
 
@@ -28,6 +34,7 @@ jobs:
         env:
           SUBJECT: ${{ inputs.subject }}
           BODY: ${{ inputs.body }}
+          QUOTE: ${{ inputs.quote }}
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
           SMTP_HOST: ${{ secrets.SMTP_HOST }}
           SMTP_PORT: ${{ secrets.SMTP_PORT }}
@@ -37,13 +44,21 @@ jobs:
           ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
         run: |
           python3 -I - <<'PY'
-          import json, os, smtplib, ssl, sys, urllib.request
+          import json, os, re, smtplib, ssl, sys, urllib.request
           from email.message import EmailMessage
 
           env = os.environ.get
           footer = "Draft for attorney review — not legal advice. Detection by the monitor is not contractual notice."
           subject = " ".join(env("SUBJECT", "").split())[:300] or "Terms Drift Monitor"
           lines = [" ".join(x.split())[:1000] for x in env("BODY", "").splitlines() if x.strip()][:40]
+          # QUOTE is text nobody with workflow access wrote. It may say what it likes, but it must
+          # not carry a working link, address or mention into a lawyer's inbox under this banner.
+          quote = " ".join(env("QUOTE", "").split())[:300]
+          quote = re.sub(r"(?i)\b([a-z][a-z0-9+.-]{1,15}):/*", r"\1[:]", quote)
+          quote = re.sub(r"(?i)\bwww\.", "www[.]", quote).replace("@", "[at]")
+          if quote:
+              subject = f"{subject}: {quote}"[:300]
+              lines.insert(0, quote)
           failed = sent = 0
           if env("SLACK_WEBHOOK_URL"):
               try:
@@ -77,6 +92,7 @@ jobs:
                   print(f"email delivery failed: {type(e).__name__}", file=sys.stderr)
           if not sent and not failed:
               print(subject + "\n" + "\n".join(lines))
+              print("::warning::This notice was NOT delivered: no notification channel is configured (set SLACK_WEBHOOK_URL or the SMTP_* secrets).", file=sys.stderr)
               print("\n(no channel configured — set SLACK_WEBHOOK_URL or the SMTP_* secrets)", file=sys.stderr)
           sys.exit(1 if failed else 0)
           PY

@@ -310,7 +310,8 @@ def tidy(text: str) -> str:
     lines = []
     for raw_line in text.split("\n"):
         line = HSPACE.sub(" ", raw_line).strip()
-        line = re.sub(r"( \|)+$", "", line)  # trailing table-cell separators
+        while line.endswith(" |"):  # trailing table-cell separators (a loop: the regex was quadratic)
+            line = line[:-2]
         lines.append(line)
     out: list[str] = []
     for line in lines:

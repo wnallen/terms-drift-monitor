@@ -18,20 +18,20 @@ process both touches a hostile page and holds a credential or a model.**
 | Layer | Control |
 |---|---|
 | Fetch isolation | Pages are fetched in a job with nothing to steal and nothing to push with. A browser exploit or a parser bug lands in a throwaway runner. |
-| The publish gate | `scripts/publish.py adopt` copies from the check job **only** `snapshots/<id>/<ts>.md|.meta.json`, `alerts/<id>/<ts>/diff.md|changelog.md` and `runs/pending/<ts>.json`, for watch ids that exist in the register. It refuses symlinks, oversized files, anything else (a script, a workflow), and any overwrite of an existing snapshot; it validates the queued work list field by field (known ids, expected statuses, paths inside the watch's own records, no unknown keys, notes only from the checker's fixed sentences, a capped one-line error) and then **rebuilds** it — register fields, the "last seen unchanged" time and the whole clock table are re-derived in the publish job from the register, the notice log and the committed state, so a compromised fetch job cannot move a deadline later or hand the agent free text; and it merges only the checker-owned fields of the state file — alert bookkeeping can never be forged from the fetch side. Any refusal fails the workflow and raises the failure notice: treat it as a security event. |
+| The publish gate | `scripts/publish.py adopt` copies from the check job **only** `snapshots/<id>/<ts>.md|.meta.json`, `alerts/<id>/<ts>/diff.md|changelog.md` and `runs/pending/<ts>.json`, for watch ids that exist in the register. It refuses symlinks (in the input, and anywhere on the path it would write to), oversized files, anything else (a script, a workflow), and any overwrite of an existing snapshot or alert diff; it validates the queued work list field by field (known ids, expected statuses, paths inside the watch's own records, no unknown keys, timestamps that parse as timestamps, notes only from the checker's fixed sentences, a capped one-line error — the one field that still carries text the fetch job chose, up to 300 printable characters) and then **rebuilds** it — register fields, the "last seen unchanged" time and the whole clock table are re-derived in the publish job from the register, the notice log and the committed state, so a compromised fetch job cannot move a deadline later or hand the agent more than that one capped line; and it merges only the checker-owned fields of the state file, each checked for shape and range — alert bookkeeping can never be forged from the fetch side. Adoption is all or nothing: if anything is refused, no file is written and the state is left alone, so a refused work list cannot leave its snapshots recorded as already seen (the next check detects the change again). Any refusal fails the workflow and raises the failure notice: treat it as a security event. |
 | Agent egress | `limited` deny-by-default networking with `allowed_hosts` = github.com and api.github.com only. `web_fetch` and `web_search` are disabled. The agent cannot reach a counterparty site. This narrows where data can go; it does not close it: GitHub itself and the package registries (`allow_package_managers`) are reachable, so see *Residual risks*. |
 | Tool permissions | The agent toolset runs with `permission_policy: always_allow`: a triggered session has no client attached, so an approval pause would stall it. Compensating controls: no web egress, the per-run budget, the write-lane rules, and the tripwire below. |
 | Determinism | Normalization, hashing, diffing and deadline arithmetic are scripts with tests. The model cannot "re-normalize" its way into a fake diff or reason its way to a later deadline: it receives the dates and may only move one earlier on quoted evidence. |
 | Work-list hygiene | The work list carries register fields, statuses, hashes, paths and the monitor's own timestamps — never page text. Page text reaches the model only inside files it is told to treat as data. |
-| Notifications | Slack/email messages are built from the register and the monitor's own records; page text is never included (at most a link to the diff), and neither is the fetch job's error string for an unreadable document (the message links to the queued record instead). The classified alert forwards only the issue **title**, which the skill requires be built from register fields. Slack markup is escaped. |
+| Notifications | Slack/email messages are built from the register and the monitor's own records; page text is never included (at most a link to the diff), and neither is the fetch job's error string for an unreadable document (the message links to the queued record instead). The weekly digest and the Docket show an alert's severity, deadline and issue link only when they are a known severity, a real date and an issue in this repository — the state file is in the agent's write lane, so those fields are checked again where they are displayed. The classified alert forwards only the issue **title**, which the skill requires be built from register fields; because that is an instruction and not a control, the sender makes any link, address or mention in the title inert. Slack markup is escaped. |
 | Intake | One stated exception to the compartments: when a watch is submitted, the intake job (which holds a write token) makes a single plain GET of the submitted URL and parses it with Python's standard HTML parser to report whether the page is readable — no browser, no PDF parser, html only. The forms are processed only for issues opened by repository collaborators — and not when the machine account opened or edited the issue — values are validated and written through a YAML serializer (never pasted into the file), the whole register is re-linted, and the result is a pull request a human merges. Issue text is passed to scripts through environment variables and files, never interpolated into shell. |
 | The Docket | `scripts/dashboard.py` reads the same committed files in a job with `contents: read` and no secrets, and no model. Snapshot text, analyses and run reports are embedded as JSON with `<`, `>` and `&` escaped, so page text cannot close the data block; the page builds its DOM with text nodes only, accepts only `https:` links, and ships a Content-Security-Policy of `default-src 'none'` — a watched page cannot make it run, load or send anything. The calendar feed is built from register fields and the monitor's own dates. Publishing to Pages is opt-in (`DASHBOARD_PAGES`) because a Pages site is usually public: see the README. |
 | Drive delivery | Opt-in (`DOCKET_DRIVE`). `scripts/deliver.py` runs in its own `deliver` job, after `build` and apart from it: it never fetches a page, has no repository write access and installs no packages. **No credential is stored.** GitHub issues the job a short-lived OIDC token; Entra / Google exchange it for a drive token only when the token's subject is this repository's default branch, so a run from another branch or a fork is refused by the identity provider, not by a check in this repository. The drive-side grant is one SharePoint site (`Sites.Selected`) or one shared-drive folder. The script uploads two fixed file names, refuses an `index.html` that is not a built Docket, contacts only the identity and drive hosts it lists, over https, and follows no redirects; errors print the provider's error code, never a token. |
 | Spend | Hard dollar budget per agent session ($15 default). Quiet days start no session at all. |
 | Instructions | Agent system prompt + skill declare fetched content untrusted-data-only and confine writes to `alerts/`, `runs/` and the alert lists in `watch-state.json`. Useful, but prompts are not a security boundary — hence the next section. |
-| Tripwire | `.github/workflows/protected-paths-guard.yml` opens a security issue and fails the push check when a monitor-attributed commit touches anything outside the write lane (an allowlist, so a new top-level file trips it too). A push too large to read in full (over 500 commits, or a commit with over 3,000 changed files) is treated as outside the lane. When it trips it also posts to Slack / email itself, with fixed text and without checking out the repository (the issue alone would not: events raised with the workflow token start no other workflow). Detection only: commit authorship is spoofable. (Pushes made with the workflow's own `GITHUB_TOKEN` do not trigger other workflows, so the tripwire covers the agent's PAT pushes — which is where the model is.) |
+| Tripwire | `.github/workflows/protected-paths-guard.yml` opens a security issue and fails the push check when a monitor-attributed commit touches anything outside the write lane (an allowlist, so a new top-level file trips it too). A push too large to read in full (over 500 commits, or a commit with over 3,000 changed files) is treated as outside the lane. When it trips it also posts to Slack / email itself, with fixed text and without checking out the repository (the issue alone would not: events raised with the workflow token start no other workflow). A force-push to the default branch by the monitor is flagged as such (a rewind removes commits and adds none), and a commit that cannot be read is treated as outside the lane. Detection only: commit authorship is spoofable. (Pushes made with the workflow's own `GITHUB_TOKEN` do not trigger other workflows, so the tripwire covers the agent's PAT pushes — which is where the model is.) The tripwire is started by the push it examines, so a push that starts no workflow (`[skip ci]` in the commit message) never reaches it: the hold below covers that from the other side. |
 | Code gate | `.github/workflows/ci.yml` runs the register lint, tests, ruff and mypy on every push; the daily check and the agent both use the default branch, so this is what keeps a broken normalizer out of production. |
-| Supply chain | Actions are pinned by commit SHA; jobs that hold a token or secrets install from hash-locked files (`requirements-lock.txt`, `requirements-yaml-lock.txt`) with `pip --require-hashes`, and run inline Python with `-I` so the repository root is never an import path; `pypdf` and `playwright` are pinned because a bump changes extracted text (and re-baselines watches); Dependabot proposes updates, with those two excluded from grouped auto-bumps. |
+| Supply chain | Actions are pinned by commit SHA; jobs that hold a token or secrets install from hash-locked files (`requirements-lock.txt`, `requirements-yaml-lock.txt`) with `pip --require-hashes` as does the fetch job for PyYAML and the headless browser (`requirements-render-lock.txt`), and run inline Python with `-I` so the repository root is never an import path; `pypdf` and `playwright` are pinned because a bump changes extracted text (and re-baselines watches); Dependabot proposes updates, with those two excluded from grouped auto-bumps. |
 
 ## The agent's write path
 
@@ -45,13 +45,13 @@ stand in the way; `python scripts/setup.py --verify` reports which are in place,
 |---|---|---|
 | **Machine account** | A separate GitHub user with Write access; the agent's token issued from it (Contents R/W + Issues R/W only — no Workflows, Pull requests or Administration) | Makes the agent's pushes attributable to a server-verified identity. Without Workflows permission the token cannot change any file under `.github/workflows/`. |
 | **`MONITOR_ACTORS`** | Repository variable naming that account (`setup.py --harden` sets it) | The tripwire keys on the verified pusher instead of spoofable commit metadata; the publish hold ignores a SECURITY issue the account closed itself; the intake job will not run for it. |
-| **Tripwire + publish hold** | Nothing — ships in the workflows | A push by the monitor that touches anything outside the lane opens a `SECURITY:` issue and posts to Slack / email. While that issue is open, the publish job and the Docket build (and with it drive delivery and Pages) stop before running any repository code. The hold recognises the issue by its creator — the workflow's own identity — so retitling or unlabelling it does not lift the hold. Close the issue once you have reviewed the push. |
+| **Tripwire + hold** | Nothing — ships in the workflows | A push by the monitor that touches anything outside the lane opens a `SECURITY:` issue and posts to Slack / email. Separately, `.github/workflows/hold.yml` runs before the publish job and before the Docket build (and with it drive delivery and Pages), checks out nothing, and stops them when: a SECURITY issue is open, or was closed by the monitor's own account; the default branch's history was rewritten since the last fully successful daily check; or a commit since then asked GitHub to skip workflows. It waits for a tripwire run still in progress, and the jobs behind it run exactly the commit it vouched for, not whatever the branch has become. The hold recognises the issue by its creator — the workflow's own identity — so retitling or unlabelling it does not lift the hold. Release: close the issue once you have reviewed the push; for rewritten history or a skipped push, run `daily-check` by hand with **reviewed** ticked (starting a workflow by hand needs Actions write, which the agent's token lacks). |
 | **Push ruleset** | A plan that offers push rulesets (see below); `setup.py --harden` applies `agent/ruleset.json` | GitHub itself rejects a push from the machine account that touches a path outside the lane. |
 
 Notifications that must get out — the tripwire's, the failure alarm and the classified
 alert — are sent by `.github/workflows/send-notice.yml`, which checks out nothing and
 runs no repository code. After this, the only job that runs `scripts/` with secrets is
-`publish`, and it checks for a hold first.
+`publish`, and it runs only the commit the hold vouched for.
 
 ### Standard setup (~10 minutes, once per repository)
 
@@ -99,21 +99,34 @@ targeting them covers every repository with no per-repository step; `--verify` c
 it. The role and app ids in the bypass list are GitHub's built-in ones; check the
 ruleset's bypass list in the UI after the first `--harden`.
 
+### What each plan gets
+
+| | Free private repository | Plan with push rulesets (or a public repository) |
+|---|---|---|
+| Machine account, `MONITOR_ACTORS` | Yes | Yes |
+| Tripwire and hold | Yes | Yes |
+| GitHub rejects an out-of-lane push outright | **No** — the push lands, is reported, and the hold stops it being run | Yes |
+
+Most monitors run from a free private repository, so for most the tripwire and the hold
+are the whole defence of `scripts/`. They are detection plus a stop, not prevention: a
+changed script sits on the default branch until a person reverts it.
+
 ### What remains
 
-- The tripwire runs after the push. A session that pushed a changed script and then
-  triggered the publish job within the same minute could outrun it; the daily and weekly
-  schedules are hours apart, and the ruleset closes this where available.
-- The Docket build starts on the same push the tripwire is examining, so its hold check
-  can run before the SECURITY issue exists. Later builds are held; that first one is not.
-  This is why the ruleset should be in place before `DOCKET_DRIVE` or `DASHBOARD_PAGES`
-  is set.
-- The hold treats every issue opened by `github-actions[bot]` as a tripwire issue. If you
-  add a workflow of your own that opens issues with the workflow token, close them
-  promptly or they hold publishing.
-- The intake job runs `scripts/intake.py` with a token that can open pull requests (it
-  holds no secrets). It ignores the machine account, and nothing it produces takes
-  effect without a human merge.
+- The hold reads the branch as it is when a run starts. A script pushed afterwards is
+  not run by that run (the publish job stops if anything outside the lane moved under
+  it) and is caught by the next run's hold, or by the tripwire's issue, whichever comes
+  first.
+- The hold measures from the last daily check that ran to the end. Until the first one
+  has, there is nothing to compare with and only the SECURITY-issue check applies.
+- A person can lift the hold on rewritten history or a skipped push with one click
+  (**reviewed**). It is a prompt to look, not proof that anyone did.
+- The reviewing agent itself mounts the default branch: a changed `scripts/check.py`
+  or skill is what the next *session* runs, whatever the hold does for the workflows.
+  The tripwire's notice is what tells you; the ruleset is what prevents it.
+- The headless browser refuses a page whose redirect chain passes through `http`, but
+  only after the plaintext request has been sent: the response is discarded, the request
+  is not prevented. The curl path never sends it.
 
 ## Secrets
 

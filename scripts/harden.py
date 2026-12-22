@@ -149,7 +149,16 @@ def verify(slug: str, pat: str, admin: str | None = None, api: Call = call) -> l
     elif status == 404:
         out.append(Finding(FAIL, f"{VARIABLE} is not set — run: python scripts/setup.py --harden"))
     else:
-        out.append(Finding(WARN, f"{VARIABLE} could not be read ({status}): set GITHUB_ADMIN_TOKEN to check it"))
+        # Not a warning: unset, the tripwire cannot tell the agent from a person and the intake
+        # job will run for the agent's account. The agent's own token cannot read variables, so
+        # "could not be read" is the normal answer until an admin token is supplied.
+        out.append(
+            Finding(
+                FAIL,
+                f"{VARIABLE} could not be confirmed ({status}): the agent's token cannot read repository "
+                "variables. Set GITHUB_ADMIN_TOKEN (an admin's token, used for this check only) and run again",
+            )
+        )
 
     want = restricted_paths(load_ruleset())
     status, rulesets = api(reader, "GET", f"/repos/{slug}/rulesets?includes_parents=true&per_page=100", None)

@@ -20,9 +20,14 @@ job's own reading: register fields from the register, the "last seen unchanged"
 time from the committed state file, and the clock table recomputed here.
 
 Anything else in the input — a script, a workflow, a symlink, an oversized
-file, a snapshot that would overwrite an existing one — is refused and
-reported. Adoption is idempotent, so the publish job can reset and retry when
-a push races with the reviewing agent.
+file, a record that would overwrite an existing one — is refused and reported.
+
+Adoption is all or nothing. If anything is refused, nothing is written and the
+state file is left alone: adopting the snapshots while refusing the work list
+that describes them would record the new text as "seen", and the next check
+would report the document unchanged with the change never reviewed. Left
+unadopted, tomorrow's check detects it again. Adoption is also idempotent, so
+the publish job can reset and retry when a push races with the reviewing agent.
 
 Usage: python3 scripts/publish.py adopt --from DIR
 Prints a JSON summary; exits 1 if anything was refused.
@@ -78,6 +83,8 @@ PENDING_ITEM_KEYS = {
     *PENDING_PATH_KEYS,
 }
 MAX_NOTES = 12
+# One side of a pipeline_differs pair: a selector, a version or a renderer id, on one line.
+MAX_DIFFERS_CHARS = 300
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _HOST = re.compile(r"^[a-z0-9.-]{1,253}$")
 _REPO = re.compile(r"^[\w.-]{1,100}/[\w.-]{1,100}$")
@@ -162,7 +169,9 @@ def _item_problem(w: dict[str, Any]) -> str | None:
         isinstance(differs, dict)
         and set(differs) <= set(check.COMPARABLE_FIELDS)
         and all(
-            isinstance(v, list) and len(v) == 2 and all(x is None or (isinstance(x, str) and len(x) <= 100) for x in v)
+            isinstance(v, list)
+            and len(v) == 2
+            and all(x is None or (isinstance(x, str) and len(x) <= MAX_DIFFERS_CHARS and x.isprintable()) for x in v)
             for v in differs.values()
         )
     ):
@@ -190,6 +199,8 @@ def pending_problem(data: Any, ids: set[str], run_ts: str | None = None) -> str 
         return "has an unknown version"
     if run_ts is not None and data.get("run_ts") != run_ts:
         return "is stamped with a different run than its file name"
+    if _stamp(data.get("created_at")) is None:
+        return "created_at is not a timestamp"
     if data.get("repo") is not None and not (isinstance(data["repo"], str) and _REPO.match(data["repo"])):
         return "names a malformed repository"
     for w in data["watches"]:
@@ -270,9 +281,11 @@ def rebuild_pending(
     return {**data, "notice_log_errors": notice_errors, "watches": items}, None
 
 
-def adopt_files(paths: Paths, src: Path, ids: set[str]) -> tuple[list[str], list[dict[str, str]]]:
-    adopted: list[str] = []
+def plan_files(paths: Paths, src: Path, ids: set[str]) -> tuple[list[tuple[str, bytes]], list[dict[str, str]]]:
+    """(files to write as (repo-relative path, bytes), what was refused). Writes nothing."""
+    planned: list[tuple[str, bytes]] = []
     refused: list[dict[str, str]] = []
+    root = paths.root.resolve()
     state = load_state(paths.state)  # as committed, before this run's fields are merged in
 
     def refuse(rel: str, why: str) -> None:
@@ -325,19 +338,37 @@ def adopt_files(paths: Paths, src: Path, ids: set[str]) -> tuple[list[str], list
                 refuse(rel, "not UTF-8 text")
                 continue
         dest = paths.root / rel
-        if dest.is_symlink():
-            refuse(rel, "destination is a symlink")
+        # A symlink anywhere on the way (a committed `alerts/<id>` pointing at scripts/, say)
+        # would carry the write out of the lane.
+        if dest.is_symlink() or dest.parent.resolve() != (root / rel).parent:
+            refuse(rel, "destination is, or sits under, a symlink")
             continue
         if dest.exists():
             if dest.read_bytes() == data:
                 continue  # already adopted (a retry)
-            if rel.startswith("snapshots/"):
-                refuse(rel, "would overwrite an existing snapshot (snapshots are append-only)")
-                continue
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(data)
-        adopted.append(rel)
-    return adopted, refused
+            refuse(rel, "would overwrite an existing record (snapshots and alert evidence are append-only)")
+            continue
+        planned.append((rel, data))
+    return planned, refused
+
+
+def _state_value_ok(wid: str, field: str, value: object) -> bool:
+    """Is this a value the checker itself could have written for one of its own state fields?"""
+    if not isinstance(value, CHECK_OWNED[field]) or isinstance(value, bool):
+        return False
+    if value is None:
+        return True
+    if field == "consecutive_failures":
+        return isinstance(value, int) and 0 <= value < 100_000
+    if not isinstance(value, str) or len(value) > 200:
+        return False
+    if field == "last_hash":
+        return bool(_SHA256.match(value))
+    if field == "last_snapshot":
+        m = LANE[0].match(value)
+        return bool(m and m.group("id") == wid and value.endswith(".md"))
+    stamp, now = _stamp(value), _stamp(check.utc_now())
+    return stamp is not None and now is not None and stamp <= now + MAX_RUN_AHEAD
 
 
 def merge_state(current: dict[str, Any], checked: Any, ids: set[str]) -> tuple[dict[str, Any], list[str]]:
@@ -346,23 +377,19 @@ def merge_state(current: dict[str, Any], checked: Any, ids: set[str]) -> tuple[d
     if not isinstance(checked, dict):
         return current, ["state file from the check job is not an object"]
     for wid, entry in checked.items():
+        if wid not in ids and wid in current and current[wid] == entry:
+            continue  # a watch since removed from the register: its old entry rides along untouched
         if wid not in ids or not isinstance(entry, dict):
             problems.append(f"state entry {str(wid)[:40]!r} ignored: not a registered watch")
             continue
         target = current.get(wid)
         if not isinstance(target, dict):
             target = {"open_alerts": [], "closed_alerts": []}
-        for field, types in CHECK_OWNED.items():
+        for field in CHECK_OWNED:
             if field not in entry:
                 continue
             value = entry[field]
-            ok = isinstance(value, types) and not isinstance(value, bool)
-            if ok and field == "last_snapshot" and value is not None:
-                m = LANE[0].match(value)
-                ok = bool(m and m.group("id") == wid and value.endswith(".md"))
-            if ok and isinstance(value, str) and len(value) > 200:
-                ok = False
-            if not ok:
+            if not _state_value_ok(wid, field, value):
                 problems.append(f"{wid}.{field} ignored: unexpected value")
                 continue
             target[field] = value
@@ -374,20 +401,34 @@ def merge_state(current: dict[str, Any], checked: Any, ids: set[str]) -> tuple[d
 
 def cmd_adopt(paths: Paths, src: Path) -> dict[str, Any]:
     ids = known_ids(paths)
-    adopted, refused = adopt_files(paths, src, ids)
+    planned, refused = plan_files(paths, src, ids)
     state_problems: list[str] = []
+    merged: dict[str, Any] | None = None
     state_src = src / STATE_REL
-    if state_src.is_file() and not state_src.is_symlink():
+    if state_src.is_symlink():
+        state_problems = ["state file from the check job is a symlink"]
+    elif state_src.is_file():
         try:
             checked = json.loads(state_src.read_text(encoding="utf-8") or "{}")
         except (ValueError, UnicodeDecodeError):
             checked, state_problems = None, ["state file from the check job is not valid JSON"]
         if checked is not None:
             merged, state_problems = merge_state(load_state(paths.state), checked, ids)
+    # All or nothing (see the module docstring): a partial adoption can hide a change for good.
+    held = bool(refused or state_problems)
+    adopted: list[str] = []
+    if not held:
+        for rel, data in planned:
+            dest = paths.root / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(data)
+            adopted.append(rel)
+        if merged is not None:
             save_state(paths.state, merged)
     pending = sorted(p for p in adopted if p.startswith("runs/pending/"))
     return {
         "adopted": adopted,
+        "held_back": [rel for rel, _ in planned] if held else [],
         "refused": refused,
         "state_problems": state_problems,
         "pending": pending,

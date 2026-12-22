@@ -18,9 +18,10 @@ jobs:
     if: contains(github.event.issue.labels.*.name, 'amendment-alert')
     uses: ./.github/workflows/send-notice.yml
     with:
-      subject: "Amendment alert: ${{ github.event.issue.title }}"
+      subject: "Amendment alert"
+      # The title is written by the reviewing agent. The skill builds it from register fields,
+      # but that is a prompt, not a control: send-notice makes any link or address in it inert.
+      quote: ${{ github.event.issue.title }}
       body: |
-        ${{ github.event.issue.title }}
-        Labels: ${{ join(github.event.issue.labels.*.name, ', ') }}
         Analysis, exposure, deadlines and next steps: ${{ github.event.issue.html_url }}
     secrets: inherit

@@ -23,10 +23,16 @@ Background, if you want it: the [README](../README.md) explains the design and
 - [ ] *Issues → Labels*: create **`watch-request`** and **`vendor-notice`**. The forms
       apply them.
 - [ ] If the default branch is protected, allow **`github-actions[bot]`** to push to
-      it. The daily check commits there.
+      it (the daily check commits there) and, once you have created it in step 2, the
+      agent's **machine account** (it commits its analyses there).
 - [ ] Invite the lawyers as collaborators with **Write** access. Forms are processed
-      only for collaborators, and they need Write to merge the pull request a form
-      produces.
+      only for people with Write, and they need it to merge the pull request a form
+      produces. One exception: if your plan lets `--harden` apply the push ruleset
+      (step 2 tells you), `register/` becomes a restricted path and the people who
+      merge form pull requests need **Maintain** instead.
+- [ ] Pull requests opened by a form are created by GitHub Actions, and GitHub does not
+      run CI on those. The form has already linted the entry; if you require status
+      checks on the default branch, close and reopen the pull request to start them.
 
 ## 2. An account and a token for the reviewing agent (10 min)
 
@@ -181,8 +187,9 @@ calendar subscription this way — they import the calendar file instead.
       first snapshot ("baseline").
 - [ ] Open the Docket (after the `dashboard` workflow finishes). The document appears
       under **Documents** as *Watching*.
-- [ ] Check the alert channel works: `python scripts/notify.py digest` locally with
-      the same environment variables set, or wait for Monday's digest.
+- [ ] Check the alert channel works: *Actions → test-notice → Run workflow*. A test
+      message should arrive within a minute. It uses the secrets as GitHub holds them,
+      which a local run cannot check. (Email is sent with STARTTLS: use port 587, not 465.)
 
 To show the lawyers what a busy docket looks like before there is real data:
 
@@ -203,7 +210,9 @@ Send the lawyers:
 
 | Signal | Meaning | Do |
 |---|---|---|
-| Monday digest stops | The daily check is not running. GitHub also disables schedules on repositories with no activity for 60 days. | *Actions → daily-check*: re-enable, run it. |
+| Monday digest stops | The daily check is not running, or has nowhere to send (no channel configured — the run then carries a yellow warning). Nothing else will tell you: there is no separate watchdog, so the Monday digest is the heartbeat. | *Actions → daily-check*: re-enable, run it. *Actions → test-notice*: check delivery. |
+| The run log says **On hold** | The hold (`hardening.md`) stopped publishing: a SECURITY issue is open, the default branch's history was rewritten, or a push asked GitHub to skip workflows. | Review what it names. Close the SECURITY issue, or run *daily-check* by hand with **reviewed** ticked. |
+| A yellow warning "NO REVIEW WILL START" | A change was detected and announced, but the agent is not set up (no `ANTHROPIC_API_KEY` secret or no `config/anthropic.json`). | Finish steps 2–3. The change stays queued and is picked up then. |
 | "today's check FAILED" message | The check or the publish step failed. | Open the run log linked in the message. |
 | A document shows **unreadable** | The page moved, needs JavaScript, or blocks datacenter addresses. | The alert says which. Set `document.fetch: rendered` or `document.selector` in `register/watch-register.yaml`, or watch the vendor's PDF instead. |
 | An issue labelled `security` | A commit attributed to the agent touched files outside its lane. | Read `hardening.md`; review and revert before the next run. |

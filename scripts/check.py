@@ -59,7 +59,6 @@ diff file, which the agent reads as untrusted data in the phases that need them.
 from __future__ import annotations
 
 import argparse
-import difflib
 import json
 import os
 import re
@@ -80,8 +79,10 @@ from urllib.parse import urlparse
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import clocks
+import difftool
 import normalize
 import yaml
+from difftool import changed_headings  # noqa: F401 — part of this module's surface (the Docket, tests)
 from registerlib import ROOT, load_register
 from validate_register import ID_RE, STATUSES, LintReport, lint_report
 
@@ -91,6 +92,9 @@ CURL_RETRY_PAUSE_S = 3  # an immediate retry meets the same blip; a short pause 
 FETCH_WORKERS = 4
 CURL_MAX_BYTES = 25 * 1024 * 1024  # a terms document is KB, not tens of MB; beyond this it is a fetch failure
 NORMALIZER_TIMEOUT_S = 120
+# Diffing is unbounded on large repetitive text (scripts/difftool.py): past this, no diff.
+DIFF_TIMEOUT_S = 60
+DIFF_UNAVAILABLE = "(no diff: it could not be computed in time — compare the two snapshot files directly)"
 # RUN_TS is a path segment under snapshots/<id>/ — it must be exactly the skill's
 # YYYY-MM-DDTHHMMZ so it can never traverse out of the lane and always sorts chronologically.
 RUN_TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{4}Z$")
@@ -155,6 +159,8 @@ NOTE_RES = tuple(
         r"\(a moved document, a consent wall or a partial render looks like this\)",
         r"change_log_url could not be fetched — no changelog evidence for the posting date",
         r"change_log_url could not be normalized — no changelog evidence for the posting date",
+        r"the diff could not be computed in time — the document is unusually large or repetitive; "
+        r"compare the two snapshots directly",
         r"\d{1,9} characters of text inside the document region sit in elements the normalizer drops "
         r"\(aside, form, label, button, …\) and are NOT monitored — verify no terms are there, or narrow "
         r"document\.selector",
@@ -333,6 +339,32 @@ def issue_ref(url: object) -> tuple[str, int] | None:
     return f"{m.group(1)}/{m.group(2)}".lower(), int(m.group(3))
 
 
+def alert_display(alert: dict[str, Any], slug: str | None) -> dict[str, str | None]:
+    """What a stored alert may show a person: (severity, conservative_deadline, issue_url), each
+    checked again here.
+
+    `record-alert` validates these on the way in, but register/watch-state.json is in the
+    reviewing agent's write lane and can be edited directly. The digest and the Docket print
+    these fields to lawyers, so a value that is not a severity, a real date, or an issue in
+    this repository is shown as absent rather than as written.
+    """
+    severity = alert.get("severity")
+    deadline = alert.get("conservative_deadline")
+    try:
+        ok = isinstance(deadline, str) and datetime.strptime(deadline, "%Y-%m-%d").strftime("%Y-%m-%d") == deadline
+    except ValueError:
+        ok = False
+    url = alert.get("issue_url")
+    ref = issue_ref(url) if isinstance(url, str) and url.startswith("https://") and len(url) <= 300 else None
+    if ref is not None and slug and ref[0] != slug.lower():
+        ref = None
+    return {
+        "severity": severity if severity in SEVERITIES else None,
+        "conservative_deadline": str(deadline) if ok else None,
+        "issue_url": str(url) if ref is not None else None,
+    }
+
+
 def prune_alerts(state: dict[str, Any], closed: dict[int, str], slug: str) -> tuple[list[str], list[dict[str, Any]]]:
     """Move open alerts whose issue in *this* repository is closed to closed_alerts.
 
@@ -483,31 +515,12 @@ def page_last_updated(text: str) -> str | None:
 # --- diffing (Phase 2.1) ------------------------------------------------------
 
 
-def changed_headings(old: str, new: str) -> list[str]:
-    """Headings (nearest preceding '# ...' line) of every region that differs, in document order."""
-    a, b = old.splitlines(), new.splitlines()
-
-    def heading_before(lines: list[str], idx: int) -> str:
-        for i in range(min(idx, len(lines) - 1), -1, -1):
-            if lines[i].startswith("#"):
-                return lines[i].lstrip("#").strip()
-        return "(before first heading)"
-
-    seen: list[str] = []
-    # Default autojunk: without it the matcher is quadratic on pages full of repeated lines
-    # (table rows, list markers); headings are advisory, so the coarser match is fine.
-    for tag, i1, _i2, j1, _j2 in difflib.SequenceMatcher(None, a, b).get_opcodes():
-        if tag == "equal":
-            continue
-        for h in (heading_before(b, j1) if b else None, heading_before(a, i1) if a else None):
-            if h and h not in seen:
-                seen.append(h)
-    return seen
-
-
-def write_diff(path: Path, wid: str, run_ts: str, old_path: str, new_path: str, old: str, new: str) -> list[str]:
-    headings = changed_headings(old, new)
-    body = "".join(difflib.unified_diff(old.splitlines(True), new.splitlines(True), old_path, new_path, n=3))
+def write_diff(path: Path, wid: str, run_ts: str, old_path: str, new_path: str, old: str, new: str) -> list[str] | None:
+    """Write the diff file; return the changed headings, or None if the diff ran out of time
+    (the file then says so and points at the two snapshots)."""
+    parts = difftool.bounded(old, new, old_path, new_path, DIFF_TIMEOUT_S)
+    headings: list[str] = [str(h) for h in parts["headings"]] if parts else []
+    body = str(parts["body"]) if parts else DIFF_UNAVAILABLE
     lines = [
         f"# Diff — {wid} — {run_ts}",
         "",
@@ -526,7 +539,7 @@ def write_diff(path: Path, wid: str, run_ts: str, old_path: str, new_path: str, 
     ]
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines), encoding="utf-8")
-    return headings
+    return headings if parts else None
 
 
 # --- per-watch pipeline (Phase 1) ---------------------------------------------
@@ -758,7 +771,12 @@ def process_watch(
                 result["notes"].append("previous snapshot file missing — diff is against empty text")
         diff_path = work_dir / f"diff-{wid}.md"
         # The changed headings are page text, so they go in the diff file, not the work list.
-        write_diff(diff_path, wid, run_ts, str(entry.get("last_snapshot") or "(none)"), rel_snapshot, old_text, text)
+        last = str(entry.get("last_snapshot") or "(none)")
+        if write_diff(diff_path, wid, run_ts, last, rel_snapshot, old_text, text) is None:
+            result["notes"].append(
+                "the diff could not be computed in time — the document is unusually large or repetitive; "
+                "compare the two snapshots directly"
+            )
         result["diff_path"] = str(diff_path)
         if old_text and len(text) < SHRINK_RATIO * len(old_text):
             result["notes"].append(

@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import check  # noqa: E402
+import difftool  # noqa: E402
 import render  # noqa: E402
 
 PAGE_V1 = b"<html><body><nav>menu</nav><main><h1>DPA</h1><p>Effective: 1 Jan 2025</p><h2>1. Scope</h2><p>Clause one.</p><h2>2. Subprocessors</h2><p>AWS (US).</p></main></body></html>"
@@ -640,6 +641,7 @@ class HelperTests(unittest.TestCase):
                 "scripts/normalize.py",
                 "scripts/check.py",
                 "scripts/clocks.py",
+                "scripts/difftool.py",
                 "scripts/registerlib.py",
                 "scripts/validate_register.py",
                 "requirements-dev.txt",
@@ -674,6 +676,36 @@ class HelperTests(unittest.TestCase):
             self.assertEqual(json.loads((root / "register" / "watch-state.json").read_text()), {})
 
 
+class BoundedDiffTests(CheckTestCase):
+    def test_small_texts_are_diffed_in_process_and_large_ones_in_a_child(self) -> None:
+        small = difftool.bounded("# A\n\none\n", "# A\n\ntwo\n", "old", "new")
+        assert small is not None
+        self.assertEqual(small["headings"], ["A"])
+        self.assertIn("+two", small["body"])
+        big_old = "".join(f"line {i}\n" for i in range(difftool.IN_PROCESS_MAX_LINES))
+        big = difftool.bounded(big_old, big_old + "# Z\n\nadded clause\n", "old", "new")
+        assert big is not None
+        self.assertIn("Z", big["headings"])
+        self.assertIn("+added clause", big["body"])
+
+    def test_a_diff_that_cannot_finish_is_stopped_instead_of_hanging_the_run(self) -> None:
+        # Many short repeated lines are difflib's bad case: seconds here, minutes at page size.
+        old = "".join(f"{i % 140}\n" for i in range(130_000))
+        new = "".join(f"{(i * 7) % 139}\n" for i in range(130_000))
+        self.assertIsNone(difftool.bounded(old, new, timeout=1))
+
+    def test_a_change_whose_diff_times_out_is_still_queued_with_a_note(self) -> None:
+        self.fetch.pages["https://acme.example/dpa"] = PAGE_V1
+        self.run_check("2026-11-01T0823Z")
+        self.fetch.pages["https://acme.example/dpa"] = PAGE_V2
+        with mock.patch.object(check.difftool, "bounded", return_value=None):
+            w = self.run_check("2026-11-02T0823Z")["watches"][0]
+        self.assertEqual(w["status"], "changed")
+        self.assertTrue(any("diff could not be computed in time" in n for n in w["notes"]))
+        self.assertTrue(all(any(p.fullmatch(n) for p in check.NOTE_RES) for n in w["notes"]))
+        self.assertIn(check.DIFF_UNAVAILABLE, Path(w["diff_path"]).read_text(encoding="utf-8"))
+
+
 class RenderGuardTests(unittest.TestCase):
     def test_browser_fetch_refuses_non_https_like_curl(self) -> None:
         # The browser route guard must match curl's --proto-redir =https: an https page
@@ -696,6 +728,9 @@ class RenderGuardTests(unittest.TestCase):
                 self.url = "https://trust.globex.example/subprocessors"
 
             def route(self, _pattern: str, _handler: Any) -> None:
+                pass
+
+            def on(self, _event: str, _handler: Any) -> None:
                 pass
 
             def goto(self, _url: str, **_kw: Any) -> Any:
@@ -726,6 +761,70 @@ class RenderGuardTests(unittest.TestCase):
             render.render("https://trust.globex.example/subprocessors", str(out))
         self.assertIn("navigation left https", str(cm.exception))
         self.assertFalse(out.exists(), "no error-page snapshot should be written")
+
+    def _render_with_hops(self, hops: list[tuple[str, bool, bool]]) -> Path:
+        """Run render() against a fake page that ends on https after the given redirect
+        hops: (url, is a navigation request, is in the main frame)."""
+
+        class FakePage:
+            main_frame = object()
+
+            def __init__(self) -> None:
+                self.url = "https://trust.globex.example/subprocessors"
+                self.handlers: dict[str, Any] = {}
+
+            def route(self, _pattern: str, _handler: Any) -> None:
+                pass  # as in Playwright, the route handler is never offered a redirect hop
+
+            def on(self, event: str, handler: Any) -> None:
+                self.handlers[event] = handler
+
+            def goto(self, _url: str, **_kw: Any) -> Any:
+                for url, navigation, main in hops:
+                    request = mock.Mock(url=url, redirected_from=mock.Mock())
+                    request.is_navigation_request.return_value = navigation
+                    request.frame = self.main_frame if main else object()
+                    self.handlers["request"](request)
+                return mock.Mock(status=200)
+
+            def wait_for_load_state(self, *_a: Any, **_kw: Any) -> None:
+                pass
+
+            def content(self) -> str:
+                return "<html><body>terms</body></html>"
+
+        browser = mock.Mock()
+        browser.new_context.return_value.new_page.return_value = FakePage()
+        chromium = mock.Mock()
+        chromium.launch.return_value = browser
+        pw = mock.MagicMock()
+        pw.__enter__.return_value = mock.Mock(chromium=chromium)
+        fake_api = mock.Mock()
+        fake_api.sync_playwright.return_value = pw
+
+        out = Path(tempfile.mkdtemp()) / "page.html"
+        with mock.patch.dict(sys.modules, {"playwright.sync_api": fake_api}):
+            render.render("https://trust.globex.example/subprocessors", str(out))
+        return out
+
+    def test_redirect_chain_through_http_is_refused_even_when_it_ends_on_https(self) -> None:
+        # https -> http -> https: the final URL is https, so only the hop itself gives it away.
+        # curl refuses this chain (--proto-redir =https); the browser path must too.
+        with self.assertRaises(RuntimeError) as cm:
+            self._render_with_hops(
+                [("http://trust.globex.example/hop", True, True), ("https://trust.globex.example/final", True, True)]
+            )
+        self.assertIn("redirected through a non-https URL", str(cm.exception))
+
+    def test_https_only_redirect_chain_and_other_frames_still_render(self) -> None:
+        out = self._render_with_hops(
+            [
+                ("https://www.globex.example/subprocessors", True, True),
+                ("http://ads.example/frame", True, False),  # an embedded frame is not the document
+                ("http://cdn.example/pixel.png", False, True),  # nor is a sub-resource
+            ]
+        )
+        self.assertTrue(out.exists())
 
 
 class CurlSizeCapTests(unittest.TestCase):

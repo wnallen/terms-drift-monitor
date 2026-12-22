@@ -29,7 +29,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import difflib
 import hashlib
 import json
 import os
@@ -45,6 +44,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import check
 import clocks
+import difftool
 import yaml
 from registerlib import ROOT, load_register
 from validate_register import lint_notice_log, lint_report
@@ -57,6 +57,8 @@ MAX_TEXT_CHARS = 400_000
 MAX_TOTAL_TEXT_CHARS = 9_000_000
 MAX_NOTE_CHARS = 60_000
 MAX_RUN_REPORTS = 12
+# Per version; the build job has ten minutes for the whole page.
+DIFF_TIMEOUT_S = 20
 RENEWAL_HORIZON_DAYS = 400
 CSP = (
     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; "
@@ -79,6 +81,9 @@ def _host(url: object) -> str:
 
 
 def _read(path: Path, limit: int) -> str | None:
+    # Records only: a link committed into the lane must not pull another file into the page.
+    if path.is_symlink():
+        return None
     try:
         return path.read_text(encoding="utf-8", errors="replace")[:limit]
     except OSError:
@@ -100,17 +105,24 @@ def repo_info(root: Path, override: str | None) -> dict[str, str] | None:
     return {"url": url.rstrip("/"), "branch": os.environ.get("DASHBOARD_BRANCH") or "HEAD"}
 
 
-def change_stats(old: str, new: str) -> dict[str, Any]:
-    """Size of a change in words, and the headings it sits under. Cheap, line-based, deterministic."""
+def change_stats(old: str, new: str) -> dict[str, Any] | None:
+    """Size of a change in words, and the headings it sits under. Line-based and deterministic.
+
+    None when the two texts are too large or repetitive to diff in time: the page still
+    builds, and that version simply shows its word count instead.
+    """
+    parts = difftool.bounded(old, new, timeout=DIFF_TIMEOUT_S)
+    if parts is None:
+        return None
     added = removed = 0
-    for line in difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=0):
+    for line in str(parts["body"]).splitlines():
         if line.startswith(("+++", "---", "@@")):
             continue
         if line.startswith("+"):
             added += len(line[1:].split())
         elif line.startswith("-"):
             removed += len(line[1:].split())
-    return {"added": added, "removed": removed, "sections": check.changed_headings(old, new)[:12]}
+    return {"added": added, "removed": removed, "sections": [str(h) for h in parts["headings"]][:12]}
 
 
 def hygiene(watch: dict[str, Any], entry: dict[str, Any], today: date) -> list[dict[str, str]]:
@@ -183,7 +195,8 @@ def collect(root: Path, *, repo_url: str | None = None, demo: bool = False, embe
         reg = load_register(paths.register)
         report = lint_report(paths.register)
         lint_errors = [str(e) for e in report.errors] + lint_notice_log(paths.register)
-        lint_warnings = [str(w) for w in report.warnings]
+        # The invented dataset lives on `.example` hosts by design; the warning is for real registers.
+        lint_warnings = [str(w) for w in report.warnings if not (demo and "placeholder address" in str(w))]
     except (yaml.YAMLError, OSError, ValueError) as e:
         reg = {}
         lint_errors = [f"register/watch-register.yaml cannot be read: {str(e).splitlines()[0]}"]
@@ -202,6 +215,9 @@ def collect(root: Path, *, repo_url: str | None = None, demo: bool = False, embe
     _, pending_items = check.read_pending(paths)
     check.refresh_clocks(paths, pending_items)
 
+    # The repository whose issues an alert may link to: the one the page itself links to.
+    where = repo_info(root, repo_url)
+    slug = urlparse(where["url"]).path.strip("/").lower() if where else None
     texts: list[str] = []
     text_index: dict[str, int] = {}
     budget = MAX_TOTAL_TEXT_CHARS
@@ -216,17 +232,16 @@ def collect(root: Path, *, repo_url: str | None = None, demo: bool = False, embe
                 if not isinstance(a, dict):
                     continue
                 aid = str(a.get("id") or "")
+                shown = check.alert_display(a, slug)
                 ts = aid.split("/", 1)[1] if "/" in aid else ""
                 alerts.append(
                     {
                         "id": aid,
                         "ts": ts,
                         "open": is_open,
-                        "severity": a.get("severity"),
-                        "issue_url": a.get("issue_url")
-                        if str(a.get("issue_url") or "").startswith("https://")
-                        else None,
-                        "deadline": _iso(a.get("conservative_deadline")),
+                        "severity": shown["severity"],
+                        "issue_url": shown["issue_url"],
+                        "deadline": shown["conservative_deadline"],
                         "raised_at": a.get("raised_at"),
                         "closed_at": a.get("closed_at"),
                         "from_hash": a.get("from_hash"),
