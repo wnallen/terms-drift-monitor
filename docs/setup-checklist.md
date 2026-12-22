@@ -4,22 +4,32 @@ A lawyer has asked you to set this up. It takes about 30 minutes, once. When you
 done you send them two links and [`lawyer-guide.md`](lawyer-guide.md); they never need
 a terminal.
 
-**You need:** admin rights on this repository, Python 3.10+, an Anthropic API key with
-Managed Agents (beta) access, and somewhere for alerts to go (a Slack channel or an
-email account that can send).
+**You need:** a GitHub organization to hold the repository (a free one is enough; step 1
+says why) and owner rights on it, admin rights on this repository, Python 3.10+, an
+Anthropic API key with Managed Agents (beta) access, and somewhere for alerts to go (a
+Slack channel or an email account that can send).
 
 Background, if you want it: the [README](../README.md) explains the design and
 [`hardening.md`](hardening.md) the security model.
 
-## 1. Repository settings (5 min)
+## 1. Organization and repository settings (5 min)
 
+- [ ] **Put the repository in an organization, not a personal account.** Create one if
+      you need to (*your picture → Organizations → New organization → Free*). The agent's
+      fine-grained token (step 2) cannot be used on a repository where its account is only
+      a collaborator, which is all it can be on a personal account's repository.
 - [ ] **Make sure the repository is private.** If you are starting from the public
-      template, use *Use this template → Create a new repository → Private*. Once it
+      template, use *Use this template → Create a new repository*, choose the
+      organization as **Owner**, and choose **Private**. Once it
       is running, the repository holds the text of every watched document and the
       agent's analyses and issues: agreement names, owners, renewal dates and
       deadlines.
-- [ ] *Settings → Actions → General → Workflow permissions*: tick **Allow GitHub
-      Actions to create and approve pull requests**. The two forms need it.
+- [ ] Tick **Allow GitHub Actions to create and approve pull requests** in two places,
+      in this order. The two forms need it.
+  1. The **organization**: *Settings → Actions → General → Workflow permissions*. It is
+     off by default in a new organization, and while it is off the repository's own
+     checkbox may be greyed out.
+  2. The **repository**: *Settings → Actions → General → Workflow permissions*.
 - [ ] *Issues → Labels*: create **`watch-request`** and **`vendor-notice`**. The forms
       apply them.
 - [ ] If the default branch is protected, allow **`github-actions[bot]`** to push to
@@ -30,6 +40,12 @@ Background, if you want it: the [README](../README.md) explains the design and
       produces. One exception: if your plan lets `--harden` apply the push ruleset
       (step 2 tells you), `register/` becomes a restricted path and the people who
       merge form pull requests need **Maintain** instead.
+- [ ] If a form gets no reply although the settings above are right, look at the `intake`
+      run under *Actions*. If it was **skipped**, GitHub may not be reporting the person as
+      a member, because organization membership is private by default. Have them set their
+      own membership to **Public** (*organization → People*), or add them to the
+      repository directly as a collaborator, then edit the issue to try again. The
+      repository stays private.
 - [ ] Pull requests opened by a form are created by GitHub Actions, and GitHub does not
       run CI on those. The form has already linted the entry; if you require status
       checks on the default branch, close and reopen the pull request to start them.
@@ -41,12 +57,18 @@ to the scripts that later run with this repository's secrets. `hardening.md` has
 reasoning.
 
 - [ ] Create a **machine account** (a separate GitHub user, e.g. `yourorg-terms-drift-bot`;
-      one can serve all your monitor repositories) and invite it to this repository
-      with **Write** access. Not Maintain, not Admin.
-- [ ] Signed in as that account, create a fine-grained personal access token scoped to
-      **this repository only**, with **Contents: Read and write** and **Issues: Read and
-      write** — and nothing else (no Workflows, Pull requests or Administration).
-- [ ] As yourself, create a second fine-grained token for this repository with
+      one can serve all your monitor repositories). Invite it to the **organization** as a
+      **Member** (*People → Invite member*), accept the invitation as that account, then
+      give it **Write** access to this repository. Not Maintain, not Admin.
+- [ ] Signed in as that account, create a fine-grained personal access token with the
+      organization as **Resource owner**, scoped to **this repository only**, with
+      **Contents: Read and write** and **Issues: Read and write** — and nothing else (no Workflows, Pull requests or Administration).
+- [ ] As yourself, **approve that token**: *organization → Settings → Personal access
+      tokens → Pending requests*. Organizations require this by default, and until it is
+      approved the token cannot reach the repository. (Tokens created by an organization
+      owner skip approval.)
+- [ ] As yourself, create a second fine-grained token for this repository, again with the
+      organization as **Resource owner**, with
       **Administration: Read and write** and **Variables: Read and write**. It is used
       once, by `--harden`, and can be deleted afterwards.
 
