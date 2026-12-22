@@ -490,7 +490,7 @@
   const sevChip = (s) => h("span.chip", { class: s === "material" || s === "substantive" || s === "unclassified" || s === "unreadable" ? s : "" }, s);
   const typeChip = (w) => h("span.chip.plain", TYPE[w.type] || w.type);
   function stamp(i) {
-    if (i.kind === "health") return h("div.stamp.over", h("b", String(i.w.state.failures || "!")), h("span", "failed checks"));
+    if (i.kind === "health") return h("div.stamp.fail", h("b", String(i.w.state.failures || "!")), h("span", "failed checks"));
     const n = i.deadline ? left(i.deadline) : null;
     if (n == null) return h("div.stamp.none", h("b", "—"), h("span", "no deadline"));
     if (n < 0) return h("div.stamp.over", h("b", String(-n)), h("span", -n === 1 ? "day past" : "days past"));
@@ -629,7 +629,7 @@
   }
   function onboarding() {
     return h("div.panel.pad", { css: "display:flex;flex-direction:column;gap:12px" },
-      h("h2", { css: "font:600 20px var(--font-doc)" }, "Nothing is being watched yet"),
+      h("h2", { css: "font:600 1.25rem var(--font-doc)" }, "Nothing is being watched yet"),
       h("p", { css: "max-width:68ch;color:var(--ink-2)" }, "Add the first document from an executed agreement: the link the contract points to, who is exposed, and what starts the clock. The first daily check records a baseline; from then on every change lands here with its deadline."),
       h("div.row", link("Watch a document ↗", watchUrl(), "btn primary"), h("a.btn", { href: "#toolkit" }, "Paste a link or get the bookmark button")),
       W.some((w) => w.status === "example") ? h("p.muted", `The register holds ${plural(W.filter((w) => w.status === "example").length, "example entry").replace("entrys", "entries")}; examples are never checked.`) : null,
@@ -654,7 +654,7 @@
         h("div", h("b", { class: next ? (nextN < 0 ? "crit" : urgency(nextN) === "calm" ? "" : urgency(nextN)) : "" }, next ? (nextN < 0 ? `${-nextN}d past` : `${nextN}d`) : "—"), h("span", "to the next deadline"), h("small", next ? name(next.w) : "none open")),
         h("div", h("b", String(alerts)), h("span", `open alert${alerts === 1 ? "" : "s"}`), h("small", "reviewed and classified")),
         h("div", h("b", String(pend)), h("span", "awaiting review"), h("small", "changed, not yet classified")),
-        h("div", h("b", { class: dead ? "crit" : "" }, `${active.length - dead}/${active.length}`), h("span", "documents readable"), h("small", dead ? `${dead} not being monitored` : `last check ${ago(newest)}`))),
+        h("div", h("b", { class: dead ? "warn" : "" }, `${active.length - dead}/${active.length}`), h("span", "documents readable"), h("small", dead ? `${dead} not being monitored` : `last check ${ago(newest)}`))),
       h("section.sec", h("div.matters", items.length ? items.map(matter) : h("div.empty", h("b", "All clear"), ownerFilter ? "No open matter names this owner." : "No open alerts, nothing awaiting review, every document readable."))),
       h("section.sec", h("h2", "The next 120 days", h("small", "open deadlines and renewals")), horizon(items, rens, 120)),
       recent.length ? h("section.sec", h("h2", "Latest changes", h("small", "every version is kept; open one to redline it")),
@@ -798,7 +798,7 @@
         if (!marks.length) secs.append(h("span.muted", "These two versions read the same."));
         else {
           secs.append(h("span.eyebrow", "Changed"));
-          for (const [nm, s] of sections) secs.append(h("button.btn", { type: "button", css: "height:24px;font-size:12px", onclick: () => { st.cur = marks.indexOf(s.el) - 1; jump(1); } }, nm, " ", h("span.count", String(s.n))));
+          for (const [nm, s] of sections) secs.append(h("button.btn.sm", { type: "button", onclick: () => { st.cur = marks.indexOf(s.el) - 1; jump(1); } }, nm, " ", h("span.count", String(s.n))));
         }
       }
       counter.textContent = marks.length ? plural(marks.length, "change") : "";
@@ -838,8 +838,8 @@
         h("div.tl-body",
           h("div.row", h("span.when", `v${n} · ${fmt(v.date, { wk: true })}`), v.kind === "baseline" ? h("span.chip", "baseline") : a ? [sevChip(a.severity), h("span.chip", { class: a.open ? "" : "ok" }, a.open ? "open" : "closed")] : pend ? sevChip("unclassified") : h("span.chip", v.kind === "pipeline_changed" ? "re-baselined" : "no alert"), isNew(v.fetched_at) ? h("span.newdot") : null,
             v.change ? h("span.delta", h("span.p", `+${v.change.added}`), " ", h("span.m", `−${v.change.removed}`), " words") : h("span.muted", `${v.words.toLocaleString()} words`)),
-          v.change && v.change.sections.length ? h("div.muted", { css: "font-size:13px" }, v.change.sections.slice(0, 5).join(" · ")) : null,
-          v.page_date ? h("div.muted", { css: "font-size:12px" }, "The page says: “", v.page_date, "” (the page's own words, unverified)") : null,
+          v.change && v.change.sections.length ? h("div.muted", { css: "font-size:0.8125rem" }, v.change.sections.slice(0, 5).join(" · ")) : null,
+          v.page_date ? h("div.muted", { css: "font-size:0.75rem" }, "The page says: “", v.page_date, "” (the page's own words, unverified)") : null,
           v.moved_to ? h("div.note", h("span", `Served from ${v.moved_to}, not the registered host.`)) : null,
           h("div.row",
             v.kind !== "baseline" ? btn("Redline", () => goDoc(w, { b: v.ts }), "quiet") : btn("Read", () => goDoc(w, { b: v.ts }), "quiet"),
@@ -855,7 +855,7 @@
         const d = dstr(n + r.window_days);
         out.textContent = `→ ${fmt(d, { wk: true })} (${inDays(left(d))})`;
       } });
-      return h("div.row", { css: "font-size:13px" }, h("span.muted", "If it ran from"), inp, out);
+      return h("div.row", { css: "font-size:0.8125rem" }, h("span.muted", "If it ran from"), inp, out);
     };
     const side = [
       h("section.sec", h("h2", "What starts the clock"),
@@ -1111,6 +1111,11 @@
   }
   pal.addEventListener("click", (e) => e.target === pal && pal.close());
   $("#open-palette").addEventListener("click", openPalette);
+  // Sticky offsets below the header follow its real height (text size, touch-sized tabs).
+  const topBar = $(".top");
+  const setTopH = () => document.documentElement.style.setProperty("--top-h", topBar.offsetHeight + "px");
+  if (window.ResizeObserver) new ResizeObserver(setTopH).observe(topBar);
+  setTopH();
 
   // --- shell ------------------------------------------------------------------
   const VIEWS = [
