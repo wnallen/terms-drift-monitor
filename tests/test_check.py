@@ -673,5 +673,24 @@ class HelperTests(unittest.TestCase):
             self.assertEqual(json.loads((root / "register" / "watch-state.json").read_text()), {})
 
 
+class CurlSizeCapTests(unittest.TestCase):
+    def test_oversize_file_curl_did_not_abort_is_still_rejected(self) -> None:
+        # Modern curl aborts a no-Content-Length transfer at --max-filesize itself, but an
+        # older/other build only checks Content-Length. Defence in depth: if curl returns a
+        # success with an oversize file on disk, fetch must still reject it (not read it whole).
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+
+        def fake_run(cmd: list[str], *a: object, **k: object) -> subprocess.CompletedProcess[str]:
+            Path(cmd[cmd.index("-o") + 1]).write_bytes(b"x" * 5000)
+            Path(cmd[cmd.index("-D") + 1]).write_text("HTTP/1.1 200 OK\r\n\r\n")
+            return subprocess.CompletedProcess(cmd, 0, stdout="https://trust.globex.example/x", stderr="")
+
+        with mock.patch.object(check, "CURL_MAX_BYTES", 1000), mock.patch.object(check.subprocess, "run", fake_run):
+            f = check.fetch("https://trust.globex.example/x", tmp / "raw", tmp / "hdr")
+        self.assertFalse(f.ok)
+        self.assertIn("exceeds", f.error or "")
+
+
 if __name__ == "__main__":
     unittest.main()
