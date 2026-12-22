@@ -26,10 +26,14 @@ Required environment:
   GITHUB_PAT          fine-grained PAT for this repository:
                       Contents: Read and write, Issues: Read and write
                       issued from a machine account, not your own (no Workflows,
-                      no Pull requests, no Administration)
+                      no Pull requests, no Administration). The account must be a
+                      member of the organization that owns the repository, the
+                      token must name that organization as resource owner, and an
+                      organization owner must approve it
 Optional:
   GITHUB_ADMIN_TOKEN           a repository admin's token, for --harden and a fuller --verify
-                               (fine-grained: Administration read/write, Variables read/write)
+                               (fine-grained, same resource owner: Administration
+                               read/write, Variables read/write)
   TERMS_DRIFT_MONITOR_REPO_URL   override the repo URL (default: origin remote)
 """
 

@@ -3,8 +3,8 @@
 # the register (scripts/intake.py) and replies on the issue. Nothing takes
 # effect until a human merges that pull request.
 #
-# One-time repository setting: Settings -> Actions -> General -> "Allow GitHub
-# Actions to create and approve pull requests".
+# One-time setting, in the organization first and then the repository: Settings ->
+# Actions -> General -> "Allow GitHub Actions to create and approve pull requests".
 name: intake
 on:
   issues:

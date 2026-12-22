@@ -97,8 +97,8 @@ covered, which is why no workflow imports from the repository root and the tripw
 flags everything outside the lane.
 
 Availability: GitHub offers push rulesets (file path restrictions) for private and
-internal repositories on paid organization plans. A private repository on a free
-personal plan is refused ("Upgrade to GitHub Pro…") — `--harden` reports that. If your
+internal repositories on paid organization plans. A private repository in a free
+organization is refused — `--harden` reports that. If your
 monitors live in one organization on Enterprise, a single organization-level ruleset
 targeting them covers every repository with no per-repository step; `--verify` counts
 it. The role and app ids in the bypass list are GitHub's built-in ones; check the

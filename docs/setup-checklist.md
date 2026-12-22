@@ -20,10 +20,9 @@ Background, if you want it: the [README](../README.md) explains the design and
       a collaborator, which is all it can be on a personal account's repository.
 - [ ] **Make sure the repository is private.** If you are starting from the public
       template, use *Use this template → Create a new repository*, choose the
-      organization as **Owner**, and choose **Private**. Once it
-      is running, the repository holds the text of every watched document and the
-      agent's analyses and issues: agreement names, owners, renewal dates and
-      deadlines.
+      organization as **Owner**, and choose **Private**. Once it is running, the
+      repository holds the text of every watched document and the agent's analyses and
+      issues: agreement names, owners, renewal dates and deadlines.
 - [ ] Tick **Allow GitHub Actions to create and approve pull requests** in two places,
       in this order. The two forms need it.
   1. The **organization**: *Settings → Actions → General → Workflow permissions*. It is
@@ -34,7 +33,10 @@ Background, if you want it: the [README](../README.md) explains the design and
       apply them.
 - [ ] If the default branch is protected, allow **`github-actions[bot]`** to push to
       it (the daily check commits there) and, once you have created it in step 2, the
-      agent's **machine account** (it commits its analyses there).
+      agent's **machine account** (it commits its analyses there). A free organization
+      cannot protect branches of a private repository at all, so there this step does
+      not apply; if you relied on branch protection under a paid personal plan, the
+      organization needs a paid plan to keep it.
 - [ ] Invite the lawyers as collaborators with **Write** access. Forms are processed
       only for people with Write, and they need it to merge the pull request a form
       produces. One exception: if your plan lets `--harden` apply the push ruleset
@@ -43,8 +45,8 @@ Background, if you want it: the [README](../README.md) explains the design and
 - [ ] If a form gets no reply although the settings above are right, look at the `intake`
       run under *Actions*. If it was **skipped**, GitHub may not be reporting the person as
       a member, because organization membership is private by default. Have them set their
-      own membership to **Public** (*organization → People*), or add them to the
-      repository directly as a collaborator, then edit the issue to try again. The
+      own membership to **Public** (*organization → People*), then edit the issue to try
+      again. Their profile will then show that they belong to the organization; the
       repository stays private.
 - [ ] Pull requests opened by a form are created by GitHub Actions, and GitHub does not
       run CI on those. The form has already linted the entry; if you require status
@@ -62,7 +64,8 @@ reasoning.
       give it **Write** access to this repository. Not Maintain, not Admin.
 - [ ] Signed in as that account, create a fine-grained personal access token with the
       organization as **Resource owner**, scoped to **this repository only**, with
-      **Contents: Read and write** and **Issues: Read and write** — and nothing else (no Workflows, Pull requests or Administration).
+      **Contents: Read and write** and **Issues: Read and write** — and nothing else (no
+      Workflows, Pull requests or Administration).
 - [ ] As yourself, **approve that token**: *organization → Settings → Personal access
       tokens → Pending requests*. Organizations require this by default, and until it is
       approved the token cannot reach the repository. (Tokens created by an organization
