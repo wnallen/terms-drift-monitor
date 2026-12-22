@@ -173,7 +173,7 @@ Design choices worth knowing:
 | `runs/pending/` | daily check | Queue of detected changes awaiting review. Empty when everything is reviewed. |
 | `runs/` | agent | One report per review session. |
 | `.github/ISSUE_TEMPLATE/` | you | The two forms. |
-| `.github/workflows/` | you | `daily-check` (detect), `notify-on-alert` (deliver), `intake` (forms → PRs), `dashboard` (build the Docket), `ci`, `protected-paths-guard`. |
+| `.github/workflows/` | you | `daily-check` (detect), `notify-on-alert` (deliver), `intake` (forms → PRs), `dashboard` (build the Docket), `ci`, `protected-paths-guard` (tripwire), `hold` (the gate before any job that runs scripts with secrets), `send-notice` (the sender; runs no repository code), `test-notice` (check your Slack/email secrets). |
 | `.claude/skills/terms-drift-monitor-run/` | you (via PR) | The review methodology the agent follows. |
 | `agent/` | you | Agent, environment, and deployment definitions. |
 | `scripts/dashboard.py`, `scripts/dashboard/` | you | The Docket page and calendar feed (above). `scripts/demo.py` writes the invented dataset behind `--demo`. `scripts/deliver.py` puts the built page in a firm drive when `DOCKET_DRIVE` is set. |

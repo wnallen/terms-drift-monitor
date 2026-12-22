@@ -1,0 +1,23 @@
+# Proves the notification secrets work from GitHub, where they are actually used.
+# Run it by hand (Actions -> test-notice -> Run workflow) after setting
+# SLACK_WEBHOOK_URL or the SMTP_* / ALERT_EMAIL_* secrets: a fixed test message
+# should arrive within a minute. The run is red if a configured channel refused
+# it, and carries a warning if no channel is configured at all.
+#
+# Like every notice that must get out, it goes through send-notice.yml, which
+# runs no repository code.
+name: test-notice
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  send:
+    uses: ./.github/workflows/send-notice.yml
+    with:
+      subject: "Terms Drift Monitor: test message (${{ github.repository }})"
+      body: |
+        This is a test. If you can read it, alerts from this repository will reach you here.
+        Sent by hand from: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    secrets: inherit

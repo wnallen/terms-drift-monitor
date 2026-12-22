@@ -219,12 +219,37 @@ def build_watch(form: dict[str, str], taken: set[str]) -> dict[str, Any]:
     return entry
 
 
+def quoted(value: object) -> str:
+    """A form answer as it may appear in a pull request: inside a code span.
+
+    The pull request is merged by a person, as that person. Left as markdown, an answer such as
+    "Fixes #50" would close issue 50 on merge (the tripwire's SECURITY issue, say), and an
+    @name would notify someone. Nothing inside a code span is a reference, a mention or a link.
+    """
+    return "`" + " ".join(str(value).split()).replace("`", "'") + "`"
+
+
+def same_document(a: object, b: object) -> bool:
+    return str(a or "").strip().rstrip("/").lower() == str(b or "").strip().rstrip("/").lower()
+
+
 def add_watch(root: Path, body: str, *, probe: bool = True) -> tuple[str, str]:
     paths = check.Paths(root)
     reg = load_register(paths.register)
     taken = {str(w.get("id")) for w in reg.get("watches") or [] if isinstance(w, dict)}
     entry = build_watch(parse_form(body), taken)
     doc = entry["document"]
+    for w in reg.get("watches") or []:
+        if not isinstance(w, dict) or w.get("status") not in ("active", "paused"):
+            continue
+        if same_document(
+            (w.get("document") or {}).get("url") if isinstance(w.get("document"), dict) else None, doc["url"]
+        ):
+            raise IntakeError(
+                f"This document is already being watched as `{w.get('id')}`. One document needs one watch. "
+                "If another agreement also incorporates it, ask whoever maintains the repository to add that "
+                f"agreement under `incorporated_by` for `{w.get('id')}` in `register/watch-register.yaml`."
+            )
 
     # The test fetch is a single plain GET parsed with the standard HTML parser — no browser, no PDF parser:
     # this job holds a write token, so it does the minimum with third-party bytes.
@@ -240,7 +265,7 @@ def add_watch(root: Path, body: str, *, probe: bool = True) -> tuple[str, str]:
             if url_ok:
                 res = check.probe(paths, doc["url"], doc["format"], doc.get("selector"), Path(tmp))
                 if not res["ok"]:
-                    reading = f"⚠️ A test fetch failed (`{res['error']}`). The watch is added anyway; if the daily check also fails you will be told."
+                    reading = f"⚠️ A test fetch failed ({quoted(res['error'])}). The watch is added anyway; if the daily check also fails you will be told."
                 elif res["thin"]:
                     doc["fetch"] = "rendered"
                     reading = f"A plain fetch returned almost no text ({res['chars']} characters), so this page is built by JavaScript. Set to **rendered** (headless browser) fetching."
@@ -261,10 +286,10 @@ def add_watch(root: Path, body: str, *, probe: bool = True) -> tuple[str, str]:
     warnings = [str(w).split(": ", 1)[-1] for w in report.warnings if w.watch == index]
     rights = entry.get("rights") or {}
     body_md = [
-        f"Adds a watch on **{entry['counterparty']} — {doc['title']}** (`{entry['id']}`).",
+        f"Adds a watch on {quoted(entry['counterparty'])} — {quoted(doc['title'])} (`{entry['id']}`).",
         "",
-        f"- Document: {doc['url']}",
-        f"- Incorporated by: {entry['incorporated_by'][0]['agreement']} (we are the {entry['incorporated_by'][0]['our_side']})",
+        f"- Document: {quoted(doc['url'])}",
+        f"- Incorporated by: {quoted(entry['incorporated_by'][0]['agreement'])} (we are the {quoted(entry['incorporated_by'][0]['our_side'])})",
         *(
             f"- {name.replace('_', ' ').capitalize()}: {r['window_days']} days from {r['runs_from']}"
             for name, r in rights.items()
@@ -279,12 +304,13 @@ def add_watch(root: Path, body: str, *, probe: bool = True) -> tuple[str, str]:
             "⚠️ No notice or objection period was given, so alerts for this document will carry no deadline.",
         ]
     if warnings:
-        body_md += ["", "Notes from the register check:", *(f"- {w}" for w in warnings)]
+        body_md += ["", "Notes from the register check:", *(f"- {quoted(w)}" for w in warnings)]
     body_md += [
         "",
         "_Review the entry against the executed agreement before merging — the deadlines the monitor computes are only as good as what is recorded here._",
     ]
-    return f"Watch {entry['counterparty']} — {doc['title']}", "\n".join(body_md)
+    # The title becomes the commit subject on merge, where "Fixes #N" would also act: the id is a slug.
+    return f"Watch {entry['id']}", "\n".join(body_md)
 
 
 # --- log-notice ---------------------------------------------------------------
@@ -373,9 +399,10 @@ def log_notice(root: Path, body: str) -> tuple[str, str]:
             notices=[entry],
         )[0]
         label = str(name).replace("_", " ")
-        windows.append(f"{label}: {r['window_days']} days → {clock['conservative_deadline']}")
+        due = clock["conservative_deadline"] or "already past the window the monitor looks back over"
+        windows.append(f"{label}: {r['window_days']} days → {due}")
     body_md = [
-        f"Logs a vendor notice for **{watch.get('counterparty')} — {doc.get('title')}** (`{watch['id']}`), received **{received.isoformat()}** via {channel}.",
+        f"Logs a vendor notice for {quoted(watch.get('counterparty'))} — {quoted(doc.get('title'))} (`{watch['id']}`), received **{received.isoformat()}** via {quoted(channel)}.",
         "",
         *(
             ["Windows that run from notice, counted from that date:", *(f"- {w}" for w in windows)]
@@ -385,7 +412,7 @@ def log_notice(root: Path, body: str) -> tuple[str, str]:
         "",
         "**Merge to record it.** Deadlines in later alerts for this document will use this date. Calendar-day count — check the contract's counting convention.",
     ]
-    return f"Log notice: {watch.get('counterparty')} — {doc.get('title')} ({received.isoformat()})", "\n".join(body_md)
+    return f"Log notice: {watch['id']} ({received.isoformat()})", "\n".join(body_md)
 
 
 def main(argv: list[str] | None = None) -> int:

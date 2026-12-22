@@ -195,7 +195,8 @@ def collect(root: Path, *, repo_url: str | None = None, demo: bool = False, embe
         reg = load_register(paths.register)
         report = lint_report(paths.register)
         lint_errors = [str(e) for e in report.errors] + lint_notice_log(paths.register)
-        lint_warnings = [str(w) for w in report.warnings]
+        # The invented dataset lives on `.example` hosts by design; the warning is for real registers.
+        lint_warnings = [str(w) for w in report.warnings if not (demo and "placeholder address" in str(w))]
     except (yaml.YAMLError, OSError, ValueError) as e:
         reg = {}
         lint_errors = [f"register/watch-register.yaml cannot be read: {str(e).splitlines()[0]}"]

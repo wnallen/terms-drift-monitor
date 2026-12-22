@@ -54,12 +54,21 @@ RIGHT_KEYS = {"required", "method", "clause", "window_days", "runs_from", "remed
 
 # ids become directory names under snapshots/ and alerts/ — slugs only, so an id
 # can never traverse out of the agent's write lane.
-ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}\Z")  # \Z, not $: `$` lets a trailing newline through
 # URLs are interpolated, double-quoted, into the run's curl command — reject
 # whitespace and every character still live inside double quotes.
 URL_UNSAFE = re.compile(r"""[\s"'`$\\]""")
 # document.selector is passed to normalize.py --select; same grammar as there.
-SELECTOR_RE = re.compile(r"^([a-zA-Z][\w-]*)?(#[\w-]+)?((?:\.[\w-]+)*)$")
+SELECTOR_RE = re.compile(r"^([a-zA-Z][\w-]*)?(#[\w-]+)?((?:\.[\w-]+)*)\Z")
+# A public DNS name: plain ASCII labels and an alphabetic top-level label. That leaves out
+# every way of writing an IP address (dotted, hex, octal), and names that only resolve inside
+# a network. An internationalised name is written in its xn-- form.
+HOST_RE = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})\Z")
+PRIVATE_SUFFIXES = (".internal", ".local", ".localhost", ".lan", ".home.arpa", ".corp", ".intranet")
+URL_RULE = (
+    "must be a plain link that starts with https:// and points at a public web address — "
+    "no user:password@ part, no IP address, and no spaces or quotes"
+)
 
 
 @dataclass(frozen=True)
@@ -96,11 +105,24 @@ class LintReport:
 
 
 def check_url(url: str) -> bool:
-    parsed = urlparse(url)
+    try:
+        parsed = urlparse(url)
+        port = parsed.port
+    except ValueError:
+        return False
+    host = allowlist_host(url)
     return (
         parsed.scheme == "https"
         and bool(parsed.netloc)
-        and allowlist_host(url) is not None
+        and host is not None
+        and bool(HOST_RE.match(host))
+        and not host.endswith(PRIVATE_SUFFIXES)
+        # `https://vendor.example@evil.example/` reads as the vendor and fetches the other host;
+        # `https://user:pw@host/` would commit a password and repeat it in every notice.
+        and parsed.username is None
+        and parsed.password is None
+        and "@" not in parsed.netloc
+        and port in (None, 443)
         and not URL_UNSAFE.search(url)
     )
 
@@ -165,6 +187,7 @@ def lint_report(path: Path = REGISTER_PATH) -> LintReport:
         watches = []
     seen_ids: dict[str, int] = {}
 
+    active_urls: dict[str, int] = {}
     for i, w in enumerate(watches):
         if not isinstance(w, dict):
             error(f"watches[{i}]: must be a mapping", i)
@@ -202,12 +225,29 @@ def lint_report(path: Path = REGISTER_PATH) -> LintReport:
             error(f"{label}: document.type must be one of {sorted(DOC_TYPES)}", i)
         if not check_url(str(doc.get("url") or "")):
             error(
-                f"{label}: document.url must be an https URL to a hostname, with no spaces, quotes or shell metacharacters",
+                f"{label}: document.url {URL_RULE}",
                 i,
             )
+        elif w.get("status") == "active":
+            host = allowlist_host(str(doc["url"])) or ""
+            if host.endswith((".example", ".test", ".invalid")):
+                warn(
+                    f"{label}: document.url points at a placeholder address ({host}) but the watch is active — "
+                    "it will fail every day. Replace it with the real link, or set status: example",
+                    i,
+                )
+            key = str(doc["url"]).strip().rstrip("/").lower()
+            if key in active_urls:
+                warn(
+                    f"{label}: document.url is already watched by watches[{active_urls[key]}] — one document "
+                    "needs one watch; list every agreement that incorporates it under that watch's incorporated_by",
+                    i,
+                )
+            else:
+                active_urls[key] = i
         if doc.get("change_log_url") and not check_url(str(doc["change_log_url"])):
             error(
-                f"{label}: document.change_log_url must be an https URL to a hostname, with no spaces, quotes or shell metacharacters",
+                f"{label}: document.change_log_url {URL_RULE}",
                 i,
             )
         if "format" in doc and doc["format"] not in FORMATS:
@@ -323,6 +363,9 @@ def lint_notice_log(register_path: Path = REGISTER_PATH) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
+    if args and args[0] in ("-h", "--help"):
+        print(__doc__)
+        return 0
     path = Path(args[0]) if args else REGISTER_PATH
     errors, warnings, total, active = lint(path)
     errors = [*errors, *lint_notice_log(path)]

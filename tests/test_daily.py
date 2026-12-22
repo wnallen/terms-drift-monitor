@@ -9,6 +9,7 @@ import fnmatch
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -676,6 +677,7 @@ class TripwireTests(unittest.TestCase):
             ("protected-paths-guard.yml", "notify"),
             ("notify-on-alert.yml", "notify"),
             ("daily-check.yml", "alarm"),
+            ("test-notice.yml", "send"),
         ):
             with self.subTest(workflow=name):
                 spec = self.workflow(name)["jobs"][job]
@@ -848,6 +850,12 @@ class HardenTests(unittest.TestCase):
             }
         )
         self.assertEqual(out, ["ok", "FAIL", "warn"])
+
+    def test_a_variable_that_cannot_be_read_is_a_failure_not_a_warning(self) -> None:
+        # The agent's own token gets 403 here. Provisioning on "probably set" leaves the tripwire
+        # unable to tell the agent from a person, and lets the agent's account use the intake form.
+        out = self.levels(**{f"GET_/repos/{self.SLUG}/actions/variables/MONITOR_ACTORS": (403, {})})
+        self.assertEqual(out[1], "FAIL")
 
     def test_harden_sets_the_variable_and_reports_a_plan_without_rulesets(self) -> None:
         api = self.api(
@@ -1161,7 +1169,7 @@ class IntakeTests(DailyTestCase):
             },
         )
         self.assertNotIn("fetch", new["document"])
-        self.assertEqual(title, "Watch Globex Cloud, Inc. — Sub-processor List")
+        self.assertEqual(title, "Watch globex-cloud-inc-subprocessor-list")  # a slug: it becomes a commit subject
         self.assertIn("Test fetch read", body)
         self.assertIn("Merge this pull request to start watching", body)
 
@@ -1204,10 +1212,61 @@ class IntakeTests(DailyTestCase):
 
     def test_second_watch_for_the_same_vendor_gets_a_distinct_id(self) -> None:
         intake.add_watch(self.root, FORM, probe=False)
-        intake.add_watch(self.root, FORM, probe=False)
+        intake.add_watch(self.root, FORM.replace("/subprocessors", "/subprocessors-emea"), probe=False)
         ids = [w["id"] for w in check.load_register(self.paths.register)["watches"]]
         self.assertEqual(ids[-2:], ["globex-cloud-inc-subprocessor-list", "globex-cloud-inc-subprocessor-list-2"])
         self.assertEqual(lint(self.paths.register)[0], [])
+
+    def test_the_same_document_submitted_twice_is_refused_with_what_to_do_instead(self) -> None:
+        intake.add_watch(self.root, FORM, probe=False)
+        before = self.paths.register.read_text()
+        with self.assertRaises(intake.IntakeError) as cm:
+            intake.add_watch(self.root, FORM, probe=False)
+        self.assertIn("already being watched as `globex-cloud-inc-subprocessor-list`", str(cm.exception))
+        self.assertIn("incorporated_by", str(cm.exception))
+        self.assertEqual(self.paths.register.read_text(), before)
+
+    def test_form_answers_cannot_act_as_markdown_in_the_pull_request(self) -> None:
+        # The pull request is merged by a person. "Fixes #50" in its text would close issue 50
+        # as that person — the tripwire's SECURITY issue, say — and @name would notify someone.
+        hostile = FORM.replace("Globex Cloud, Inc.", "Globex Fixes #50 @everyone [x](https://evil.example)")
+        title, body = intake.add_watch(self.root, hostile, probe=False)
+        self.assertNotIn("#50", title)
+        self.assertNotIn("@", title)
+        outside_code = re.sub(r"`[^`]*`", "", body)
+        for live in ("#50", "@everyone", "evil.example"):
+            self.assertNotIn(live, outside_code)
+
+    def test_links_that_mislead_or_point_inward_are_refused(self) -> None:
+        for url in (
+            "https://user:secret@trust.globex.example/terms",
+            "https://trust.globex.example@evil.example/terms",
+            "https://0x7f.0.0.1/terms",
+            "https://127.0.0.1/terms",
+            "https://metadata.google.internal/computeMetadata",
+            "https://intranet.local/terms",
+            "https://trust.globex.example:8443/terms",
+            "https://gløbex.example/terms",
+            "http://trust.globex.example/terms",
+            "trust.globex.example/terms",
+        ):
+            with self.subTest(url=url):
+                self.assertFalse(validate_register.check_url(url))
+        for url in (
+            "https://trust.globex.example/terms?v=2#s",
+            "https://xn--glbex-vua.example/terms",
+            "https://a.co.uk/",
+        ):
+            with self.subTest(url=url):
+                self.assertTrue(validate_register.check_url(url))
+        self.assertIsNone(validate_register.ID_RE.match("acme-dpa\n"))
+        self.assertIsNone(validate_register.SELECTOR_RE.match("main\n"))
+
+    def test_an_active_placeholder_and_a_duplicate_link_are_flagged_by_the_lint(self) -> None:
+        self.write_register(register(rich_watch() + rich_watch().replace("acme-dpa", "acme-dpa-2")))
+        warnings = lint(self.paths.register)[1]
+        self.assertTrue(any("placeholder address" in w for w in warnings), warnings)
+        self.assertTrue(any("already watched by watches[0]" in w for w in warnings), warnings)
 
     def test_free_text_document_type_yields_a_valid_id_not_an_endless_loop(self) -> None:
         # The intake job re-runs on EDITED issues, so the document type can arrive as free
@@ -1279,7 +1338,8 @@ class IntakeTests(DailyTestCase):
         self.assertEqual(check.load_register(self.paths.register)["watches"][-1]["document"]["selector"], "#terms")
         before = self.paths.register.read_text()
         with self.assertRaises(intake.IntakeError) as cm:
-            intake.add_watch(self.root, FORM + field.format("div > p; x"), probe=False)
+            other = FORM.replace("/subprocessors", "/subprocessors-emea")
+            intake.add_watch(self.root, other + field.format("div > p; x"), probe=False)
         self.assertIn("document.selector", str(cm.exception))
         self.assertEqual(self.paths.register.read_text(), before)
 
