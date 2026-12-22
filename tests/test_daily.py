@@ -685,17 +685,59 @@ class TripwireTests(unittest.TestCase):
         self.assertNotIn("actions/checkout", guard)
         self.assertIn("needs.guard.outputs.tripped == 'true'", guard)
 
-    def test_only_the_publish_job_runs_scripts_with_secrets_and_it_checks_for_a_hold_first(self) -> None:
+    def hold_script(self) -> str:
+        return str(self.workflow("hold.yml")["jobs"]["hold"]["steps"][0]["with"]["script"])
+
+    def test_only_the_publish_job_runs_scripts_with_secrets_and_only_the_commit_the_hold_vouched_for(self) -> None:
         for path in sorted(WORKFLOWS.glob("*.yml")):
-            for job, spec in yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"].items():
+            jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+            for job, spec in jobs.items():
                 steps = spec.get("steps") or []
                 text = json.dumps(steps)
                 if "secrets." not in text or path.name == "send-notice.yml":
                     continue
                 self.assertEqual((path.name, job), ("daily-check.yml", "publish"))
-                self.assertEqual(steps[0]["name"], "Hold if a security issue is unreviewed")
-                self.assertNotIn("run", steps[0])  # inline github-script, before the checkout
-                self.assertIn("actions/checkout", steps[1]["uses"])
+                self.assertIn("hold", spec["needs"])
+                self.assertEqual(jobs["hold"]["uses"], "./.github/workflows/hold.yml")
+                self.assertNotIn("if", jobs["hold"])  # runs on quiet days too: a green run means the hold passed
+                # The first step is the checkout, of the vouched commit and nothing newer.
+                self.assertIn("actions/checkout", steps[0]["uses"])
+                self.assertEqual(steps[0]["with"]["ref"], "${{ needs.hold.outputs.sha }}")
+                # No cache shared with the token-less fetch job.
+                self.assertNotIn('"cache"', text)
+
+    def test_the_hold_runs_no_repository_code_and_does_not_rely_on_the_tripwire_having_run(self) -> None:
+        hold = (WORKFLOWS / "hold.yml").read_text(encoding="utf-8")
+        self.assertNotIn("actions/checkout", hold)
+        self.assertNotIn("run:", hold)
+        script = self.hold_script()
+        # A push with [skip ci] starts no workflow, and a rewind shows the tripwire no commits:
+        # both are read from the branch itself.
+        for marker in ("skip ci", "ci skip", "no ci", "skip actions", "actions skip", "skip-checks"):
+            self.assertIn(marker, script)
+        self.assertIn("data.status !== 'ahead' && data.status !== 'identical'", script)
+        self.assertIn("workflow_id: 'daily-check.yml', branch, status: 'success'", script)
+        # The tripwire takes a minute: the hold waits for it rather than racing it.
+        self.assertIn("workflow_id: 'protected-paths-guard.yml', head_sha: sha", script)
+        # A person's review releases the branch checks, never an open SECURITY issue.
+        self.assertLess(script.index("SECURITY issue #${open[0].number} is open"), script.index("if (reviewed)"))
+
+    def test_the_publish_retry_stops_if_code_moved_under_it(self) -> None:
+        steps = self.workflow("daily-check.yml")["jobs"]["publish"]["steps"]
+        run = next(s for s in steps if s.get("id") == "publish")["run"]
+        (
+            reset,
+            guard,
+        ) = run.index("git reset -q --hard"), run.index('git diff --quiet "$vouched" HEAD')
+        self.assertLess(run.index('vouched="$(git rev-parse HEAD)"'), reset)
+        self.assertLess(reset, guard)
+        for lane in ("snapshots", "alerts", "runs", "register/watch-state.json"):
+            self.assertIn(f"':(exclude){lane}'", run)
+
+    def test_the_tripwire_flags_a_force_push_and_an_unreadable_commit(self) -> None:
+        guard = self.workflow("protected-paths-guard.yml")["jobs"]["guard"]["steps"][0]["with"]["script"]
+        self.assertIn("if (context.payload.forced && onDefault && (pusherIsMonitor || strict))", guard)
+        self.assertIn("(this commit could not be read:", guard)
 
     def test_sender_prints_when_no_channel_is_configured(self) -> None:
         script = self.workflow("send-notice.yml")["jobs"]["send"]["steps"][0]["run"]
@@ -712,7 +754,7 @@ class TripwireTests(unittest.TestCase):
             self.assertIn(f"!contains(format(',{{0}},', vars.MONITOR_ACTORS), format(',{{0}},', {who}))", cond)
 
     def test_the_hold_cannot_be_hidden_by_retitling_or_unlabelling_the_issue(self) -> None:
-        hold = self.workflow("daily-check.yml")["jobs"]["publish"]["steps"][0]["with"]["script"]
+        hold = self.hold_script()
         self.assertIn("i.user?.login === BOT", hold)  # the creator cannot be edited; title and labels can
         self.assertIn("'github-actions[bot]'", hold)
         for state in ("open", "closed"):  # no label filter in the query: an unlabelled issue is still listed
@@ -720,13 +762,16 @@ class TripwireTests(unittest.TestCase):
             self.assertNotIn("labels", query)
 
     def test_the_docket_build_is_held_too_and_delivery_depends_on_it(self) -> None:
-        publish = self.workflow("daily-check.yml")["jobs"]["publish"]["steps"][0]
         jobs = self.workflow("dashboard.yml")["jobs"]
-        self.assertEqual(jobs["build"]["steps"][0], publish)  # the same step, before the checkout
-        self.assertIn("actions/checkout", jobs["build"]["steps"][1]["uses"])
-        self.assertEqual(jobs["build"]["permissions"], {"contents": "read", "issues": "read"})
-        for job in ("deliver", "deploy"):
-            self.assertEqual(jobs[job]["needs"], "build")
+        self.assertEqual(jobs["hold"]["uses"], "./.github/workflows/hold.yml")
+        self.assertEqual(jobs["build"]["needs"], "hold")
+        self.assertIn("actions/checkout", jobs["build"]["steps"][0]["uses"])
+        self.assertEqual(jobs["build"]["permissions"], {"contents": "read"})
+        for job in ("build", "deliver"):  # both run repository code: only the vouched commit
+            checkout = next(s for s in jobs[job]["steps"] if "actions/checkout" in s.get("uses", ""))
+            self.assertEqual(checkout["with"]["ref"], "${{ needs.hold.outputs.sha }}")
+        self.assertEqual(jobs["deliver"]["needs"], ["hold", "build"])
+        self.assertEqual(jobs["deploy"]["needs"], "build")
 
     def test_the_tripwire_fails_closed_when_a_push_is_too_large_to_read(self) -> None:
         guard = self.workflow("protected-paths-guard.yml")["jobs"]["guard"]["steps"][0]["with"]["script"]
