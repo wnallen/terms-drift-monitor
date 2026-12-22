@@ -977,7 +977,8 @@ class NotifyTests(DailyTestCase):
         ]
         state["acme-dpa"]["consecutive_failures"] = 2
         self.paths.state.write_text(json.dumps(state))
-        subject, lines = notify.build_digest(self.root, today=date(2026, 11, 23))
+        with mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r"}):  # the repository the alerts were filed in
+            subject, lines = notify.build_digest(self.root, today=date(2026, 11, 23))
         self.assertEqual(subject, "Terms Drift Monitor weekly: 2 open, 1 failing, 1 watched")
         text = "\n".join(lines)
         self.assertLess(text.index("issues/1"), text.index("issues/2"))

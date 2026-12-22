@@ -215,7 +215,9 @@ def collect(root: Path, *, repo_url: str | None = None, demo: bool = False, embe
     _, pending_items = check.read_pending(paths)
     check.refresh_clocks(paths, pending_items)
 
-    slug = (os.environ.get("GITHUB_REPOSITORY") or check.repo_slug(paths.root) or "").lower() or None
+    # The repository whose issues an alert may link to: the one the page itself links to.
+    where = repo_info(root, repo_url)
+    slug = urlparse(where["url"]).path.strip("/").lower() if where else None
     texts: list[str] = []
     text_index: dict[str, int] = {}
     budget = MAX_TOTAL_TEXT_CHARS
