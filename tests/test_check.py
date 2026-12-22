@@ -719,9 +719,11 @@ class RenderGuardTests(unittest.TestCase):
         fake_api.sync_playwright.return_value = pw
 
         out = Path(tempfile.mkdtemp()) / "page.html"
-        with mock.patch.dict(sys.modules, {"playwright.sync_api": fake_api}):
-            with self.assertRaises(RuntimeError) as cm:
-                render.render("https://trust.globex.example/subprocessors", str(out))
+        with (
+            mock.patch.dict(sys.modules, {"playwright.sync_api": fake_api}),
+            self.assertRaises(RuntimeError) as cm,
+        ):
+            render.render("https://trust.globex.example/subprocessors", str(out))
         self.assertIn("navigation left https", str(cm.exception))
         self.assertFalse(out.exists(), "no error-page snapshot should be written")
 
