@@ -64,7 +64,7 @@ jobs:
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('requirements-render.txt') }}
+          key: playwright-${{ runner.os }}-${{ hashFiles('requirements-render-lock.txt') }}
       - name: Install the checker's dependencies
         run: |
           pip install --require-hashes -r requirements-yaml-lock.txt
@@ -72,7 +72,7 @@ jobs:
           # -I: the repository root must never be an import path (a stray yaml.py or json.py there would run).
           # Parsed, not grepped: `fetch: "rendered"` and flow-style YAML must count too.
           if python -I -c "import sys, yaml; r = yaml.safe_load(open('register/watch-register.yaml')) or {}; sys.exit(0 if any(isinstance(w, dict) and isinstance(w.get('document'), dict) and w['document'].get('fetch') == 'rendered' for w in r.get('watches') or []) else 1)"; then
-            pip install -r requirements-render.txt
+            pip install --require-hashes -r requirements-render-lock.txt
             playwright install --with-deps chromium
           fi
       - name: Check every active watch

@@ -6,6 +6,7 @@ Run: python -m unittest discover tests
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -455,6 +456,15 @@ class PinConsistencyTests(unittest.TestCase):
     workflow that can extract a PDF must install pypdf from that file, never by a
     version of its own, or production snapshots are built with an extractor CI
     never ran."""
+
+    def test_the_browser_lock_matches_the_playwright_pin(self) -> None:
+        pin = re.search(r"^playwright==(\S+)$", (ROOT / "requirements-render.txt").read_text(), re.M)
+        lock = re.search(r"^playwright==(\S+) \\$", (ROOT / "requirements-render-lock.txt").read_text(), re.M)
+        assert pin is not None and lock is not None
+        self.assertEqual(pin.group(1), lock.group(1), "regenerate requirements-render-lock.txt (see its header)")
+        daily = (ROOT / ".github" / "workflows" / "daily-check.yml").read_text(encoding="utf-8")
+        self.assertIn("pip install --require-hashes -r requirements-render-lock.txt", daily)
+        self.assertNotIn("pip install -r requirements-render.txt", daily)
 
     def test_workflows_install_pypdf_from_the_single_pin(self):
         import re

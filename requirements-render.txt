@@ -3,4 +3,6 @@
 # snapshot's meta (`renderer`), so bumping it re-baselines rendered watches
 # instead of alerting. Install with:
 #   pip install -r requirements-render.txt && playwright install --with-deps chromium
+# The daily check installs the hash-locked form, requirements-render-lock.txt:
+# regenerate it (command in its header) whenever the pin below changes.
 playwright==1.66.0
