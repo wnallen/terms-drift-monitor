@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/banner-dark.png">
+  <img alt="Terms Drift Monitor — catch unilateral amendments to incorporated terms before the objection window closes" src="docs/img/banner-light.png">
+</picture>
+
 # Terms Drift Monitor
 
 Watches the terms documents your executed agreements incorporate by reference — DPAs,

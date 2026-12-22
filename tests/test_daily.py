@@ -781,6 +781,18 @@ class NotifyTests(DailyTestCase):
         _subject, lines = notify.build_digest(self.root, today=date(2026, 11, 23))
         self.assertIn("due 2026-11-20 (PASSED 3 days ago on the conservative reading)", "\n".join(lines))
 
+    def test_digest_survives_a_malformed_state_entry(self) -> None:
+        # The weekly digest is the proof-of-life message; a single non-dict state entry
+        # for an active watch must not crash it the way the other fields already guard against.
+        self.three_days()
+        state = self.state()
+        state["acme-dpa"] = "corrupted-not-a-dict"
+        self.paths.state.write_text(json.dumps(state))
+        _subject, lines = notify.build_digest(self.root, today=date(2026, 11, 23))
+        text = "\n".join(lines)
+        self.assertIn("Oldest last check: never", text)
+        self.assertIn("No baseline yet: acme-dpa", text)
+
     def test_digest_lists_open_alerts_by_deadline_and_failing_watches(self) -> None:
         self.three_days()
         state = self.state()
@@ -1014,6 +1026,27 @@ class IntakeTests(DailyTestCase):
         ids = [w["id"] for w in check.load_register(self.paths.register)["watches"]]
         self.assertEqual(ids[-2:], ["globex-cloud-inc-subprocessor-list", "globex-cloud-inc-subprocessor-list-2"])
         self.assertEqual(lint(self.paths.register)[0], [])
+
+    def test_free_text_document_type_yields_a_valid_id_not_an_endless_loop(self) -> None:
+        # The intake job re-runs on EDITED issues, so the document type can arrive as free
+        # text with no bracket code (e.g. "Privacy policy") or odd characters. new_id must
+        # slugify it into a valid id rather than spin in the dedup loop until the CI timeout;
+        # the unknown type is then rejected with a fixable message, not a silent hang.
+        self.assertEqual(
+            intake.new_id("Globex Cloud, Inc.", "privacy policy", set()), "globex-cloud-inc-privacy-policy"
+        )
+        # The register codes (underscores) still map exactly as before.
+        self.assertEqual(
+            intake.new_id("Globex Cloud, Inc.", "subprocessor_list", set()), "globex-cloud-inc-subprocessor-list"
+        )
+        self.assertTrue(intake.ID_RE.match(intake.new_id("A/B & C!", "weird type (XX)", set())))
+        before = self.paths.register.read_text()
+        with self.assertRaises(intake.IntakeError) as cm:
+            intake.add_watch(
+                self.root, FORM.replace("Subprocessor list (subprocessor_list)", "Privacy policy"), probe=False
+            )
+        self.assertIn("document.type", str(cm.exception))
+        self.assertEqual(self.paths.register.read_text(), before)
 
     def test_yaml_in_a_field_stays_a_string(self) -> None:
         hostile = FORM.replace("Globex MSA", "MSA\n  status: retired\n- id: injected")

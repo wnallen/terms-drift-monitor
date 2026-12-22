@@ -187,7 +187,9 @@ def build_digest(root: Path, today: date | None = None) -> tuple[str, list[str]]
     state = json.loads(state_path.read_text(encoding="utf-8") or "{}") if state_path.exists() else {}
     active = {wid: w for wid, w in watches.items() if w.get("status") == "active"}
     checked = sorted(
-        str(state.get(wid, {}).get("last_checked")) for wid in active if state.get(wid, {}).get("last_checked")
+        str(state[wid]["last_checked"])
+        for wid in active
+        if isinstance(state.get(wid), dict) and state[wid].get("last_checked")
     )
     failing = [
         (wid, state[wid])
