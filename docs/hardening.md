@@ -56,10 +56,15 @@ runs no repository code. After this, the only job that runs `scripts/` with secr
 ### Standard setup (~10 minutes, once per repository)
 
 1. **Create a machine account** (e.g. `yourorg-terms-drift-bot`; one account can serve
-   every monitor repository you run) and invite it as a collaborator with **Write**.
-2. From that account, issue a fine-grained PAT for this repository only: Contents R/W,
-   Issues R/W, nothing else.
-3. With an admin's token as well, run:
+   every monitor repository you run). The repository must belong to an organization:
+   invite the account to it as a **Member**, not an Owner, then give it **Write** on the
+   repository. A fine-grained PAT cannot be used on a repository where its account is
+   only a collaborator, so this does not work from a personal account's repository.
+2. From that account, issue a fine-grained PAT with the organization as resource owner,
+   for this repository only: Contents R/W, Issues R/W, nothing else. An organization
+   owner then approves it (*organization → Settings → Personal access tokens → Pending
+   requests*); approval is required by default.
+3. With an admin's token as well (same resource owner), run:
 
    ```bash
    export GITHUB_PAT=github_pat_...          # the machine account's
