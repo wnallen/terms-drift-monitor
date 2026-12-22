@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from datetime import date, timedelta
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -203,7 +204,12 @@ class NotifyLink(unittest.TestCase):
 class Helpers(unittest.TestCase):
     def test_change_stats_counts_words(self) -> None:
         stats = dashboard.change_stats("# T\n\n## A\n\none two three\n", "# T\n\n## A\n\none two three four five\n")
+        assert stats is not None
         self.assertEqual((stats["added"], stats["removed"], stats["sections"]), (5, 3, ["A"]))
+
+    def test_a_diff_that_runs_out_of_time_leaves_the_page_buildable(self) -> None:
+        with mock.patch.object(dashboard.difftool, "bounded", return_value=None):
+            self.assertIsNone(dashboard.change_stats("a\n", "b\n"))
 
     def test_ics_escape_and_fold(self) -> None:
         self.assertEqual(dashboard._ics_escape("a, b; c\\ d\ne"), "a\\, b\\; c\\\\ d\\ne")

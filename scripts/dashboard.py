@@ -29,7 +29,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import difflib
 import hashlib
 import json
 import os
@@ -45,6 +44,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import check
 import clocks
+import difftool
 import yaml
 from registerlib import ROOT, load_register
 from validate_register import lint_notice_log, lint_report
@@ -57,6 +57,8 @@ MAX_TEXT_CHARS = 400_000
 MAX_TOTAL_TEXT_CHARS = 9_000_000
 MAX_NOTE_CHARS = 60_000
 MAX_RUN_REPORTS = 12
+# Per version; the build job has ten minutes for the whole page.
+DIFF_TIMEOUT_S = 20
 RENEWAL_HORIZON_DAYS = 400
 CSP = (
     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; "
@@ -100,17 +102,24 @@ def repo_info(root: Path, override: str | None) -> dict[str, str] | None:
     return {"url": url.rstrip("/"), "branch": os.environ.get("DASHBOARD_BRANCH") or "HEAD"}
 
 
-def change_stats(old: str, new: str) -> dict[str, Any]:
-    """Size of a change in words, and the headings it sits under. Cheap, line-based, deterministic."""
+def change_stats(old: str, new: str) -> dict[str, Any] | None:
+    """Size of a change in words, and the headings it sits under. Line-based and deterministic.
+
+    None when the two texts are too large or repetitive to diff in time: the page still
+    builds, and that version simply shows its word count instead.
+    """
+    parts = difftool.bounded(old, new, timeout=DIFF_TIMEOUT_S)
+    if parts is None:
+        return None
     added = removed = 0
-    for line in difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=0):
+    for line in str(parts["body"]).splitlines():
         if line.startswith(("+++", "---", "@@")):
             continue
         if line.startswith("+"):
             added += len(line[1:].split())
         elif line.startswith("-"):
             removed += len(line[1:].split())
-    return {"added": added, "removed": removed, "sections": check.changed_headings(old, new)[:12]}
+    return {"added": added, "removed": removed, "sections": [str(h) for h in parts["headings"]][:12]}
 
 
 def hygiene(watch: dict[str, Any], entry: dict[str, Any], today: date) -> list[dict[str, str]]:

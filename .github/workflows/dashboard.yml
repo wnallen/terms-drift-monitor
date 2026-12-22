@@ -32,6 +32,7 @@ on:
       - "scripts/dashboard.py"
       - "scripts/dashboard/**"
       - "scripts/clocks.py"
+      - "scripts/difftool.py"
       - "scripts/deliver.py"
       - ".github/workflows/dashboard.yml"
   workflow_dispatch:
