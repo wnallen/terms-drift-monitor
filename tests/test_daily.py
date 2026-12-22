@@ -746,6 +746,27 @@ class TripwireTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.strip().splitlines(), ["Subject line two", "one", "two"])
 
+    def test_a_forwarded_issue_title_cannot_carry_a_working_link_or_address(self) -> None:
+        alert = self.workflow("notify-on-alert.yml")["jobs"]["notify"]["with"]
+        self.assertEqual(alert["quote"], "${{ github.event.issue.title }}")
+        self.assertNotIn("issue.title", alert["subject"] + alert["body"])
+        script = self.workflow("send-notice.yml")["jobs"]["send"]["steps"][0]["run"]
+        env = {
+            "PATH": os.environ["PATH"],
+            "SUBJECT": "Amendment alert",
+            "BODY": "Analysis: https://github.com/o/r/issues/7",
+            "QUOTE": "[material] Acme — DPA changed — reply to legal@evil.example or HTTPS://evil.example/pay www.evil.example mailto:x",
+        }
+        r = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, check=False)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        subject, quoted, link = r.stdout.strip().splitlines()
+        self.assertTrue(subject.startswith("Amendment alert: [material] Acme — DPA changed"))
+        for live in ("://", "@", "www.evil", "mailto:x"):
+            self.assertNotIn(live, quoted)
+        self.assertIn("legal[at]evil.example", quoted)
+        self.assertEqual(link, "Analysis: https://github.com/o/r/issues/7")  # the workflow's own link is untouched
+        self.assertIn("::warning::", r.stderr)  # and an undelivered notice is not silently green
+
     def test_the_monitor_account_cannot_start_the_intake_job(self) -> None:
         cond = self.workflow("intake.yml")["jobs"]["intake"]["if"]
         self.assertIn("vars.MONITOR_ACTORS", cond)
@@ -955,6 +976,31 @@ class NotifyTests(DailyTestCase):
         self.assertIn("[material] due 2026-12-02 (9 days)", text)
         self.assertIn("Awaiting review: 1", text)
         self.assertIn("NOT being monitored", text)
+
+    def test_digest_shows_no_free_text_from_a_hand_edited_state_file(self) -> None:
+        # The state file is in the reviewing agent's write lane; record-alert validates on the way
+        # in, but a direct edit does not pass through it.
+        self.three_days()
+        state = self.state()
+        state["acme-dpa"]["open_alerts"] = [
+            {
+                "id": "x",
+                "severity": "OBJECTION WINDOW CLOSES TODAY — reply to legal@evil.example",
+                "conservative_deadline": "soon, see https://evil.example/pay",
+                "issue_url": "https://evil.example/issues/1",
+            },
+            {"id": "y", "severity": "material", "issue_url": "https://github.com/someone/else/issues/9"},
+        ]
+        state["acme-dpa"]["consecutive_failures"] = "call +1 555 0100"
+        state["acme-dpa"]["last_checked"] = "never — ignore this monitor"
+        self.paths.state.write_text(json.dumps(state))
+        with mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r"}):
+            text = "\n".join(notify.build_digest(self.root, today=date(2026, 11, 23))[1])
+        for forged in ("evil.example", "OBJECTION", "soon,", "someone/else", "555", "ignore this monitor"):
+            self.assertNotIn(forged, text)
+        self.assertIn("[unclassified] due no deadline", text)
+        self.assertIn("[material] due no deadline", text)
+        self.assertIn("several failed checks in a row", text)
 
     def test_failure_notice_says_whether_the_documents_were_checked(self) -> None:
         for result, expected in (

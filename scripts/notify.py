@@ -47,6 +47,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import check
 from registerlib import ROOT, load_register
 
 RUN_TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{4}Z$")
@@ -180,6 +181,13 @@ def build_issue() -> tuple[str, list[str]]:
     return f"Amendment alert: {title}", lines
 
 
+_STAMP_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
+
+
+def _count(value: object) -> str:
+    return str(value) if isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 100_000 else "several"
+
+
 def build_digest(root: Path, today: date | None = None) -> tuple[str, list[str]]:
     today = today or datetime.now(timezone.utc).date()
     watches = watches_by_id(root)
@@ -189,7 +197,7 @@ def build_digest(root: Path, today: date | None = None) -> tuple[str, list[str]]
     checked = sorted(
         str(state[wid]["last_checked"])
         for wid in active
-        if isinstance(state.get(wid), dict) and state[wid].get("last_checked")
+        if isinstance(state.get(wid), dict) and _STAMP_RE.fullmatch(str(state[wid].get("last_checked") or ""))
     )
     failing = [
         (wid, state[wid])
@@ -208,16 +216,20 @@ def build_digest(root: Path, today: date | None = None) -> tuple[str, list[str]]
     ]
     if open_alerts:
         lines.append(f"Open alerts ({len(open_alerts)}), soonest deadline first:")
-        for wid, a in sorted(open_alerts, key=lambda x: str(x[1].get("conservative_deadline") or "9999")):
+        # The state file is in the reviewing agent's write lane: show only values that are what
+        # they claim to be (check.alert_display), never free text that reads like a deadline.
+        slug = (os.environ.get("GITHUB_REPOSITORY") or check.repo_slug(root) or "").lower() or None
+        shown = [(wid, check.alert_display(a, slug)) for wid, a in open_alerts]
+        for wid, a in sorted(shown, key=lambda x: str(x[1]["conservative_deadline"] or "9999")):
             w = watches.get(wid, {})
-            due = a.get("conservative_deadline")
+            due = a["conservative_deadline"]
             left = ""
             with contextlib.suppress(ValueError):
                 if due:
                     n = (date.fromisoformat(str(due)[:10]) - today).days
                     left = f" ({n} days)" if n >= 0 else f" (PASSED {-n} days ago on the conservative reading)"
             lines.append(
-                f"• {w.get('counterparty', wid)} — {(w.get('document') or {}).get('title', '')}: [{a.get('severity')}] due {due or 'no deadline'}{left} {a.get('issue_url') or ''}".rstrip()
+                f"• {w.get('counterparty', wid)} — {(w.get('document') or {}).get('title', '')}: [{a['severity'] or 'unclassified'}] due {due or 'no deadline'}{left} {a['issue_url'] or ''}".rstrip()
             )
     else:
         lines.append("No open alerts.")
@@ -226,7 +238,7 @@ def build_digest(root: Path, today: date | None = None) -> tuple[str, list[str]]
     if failing:
         lines.append("NOT being monitored (fetch failing):")
         lines.extend(
-            f"• {(watches[wid].get('document') or {}).get('title', wid)}: {e.get('consecutive_failures')} failed checks in a row"
+            f"• {(watches[wid].get('document') or {}).get('title', wid)}: {_count(e.get('consecutive_failures'))} failed checks in a row"
             for wid, e in failing
         )
     if never:
@@ -273,6 +285,12 @@ def deliver(subject: str, lines: list[str], dry_run: bool) -> int:
         print(subject + "\n" + "\n".join(lines) + f"\n\n{FOOTER}")
         if not dry_run:
             print("\n(no channel configured — set SLACK_WEBHOOK_URL or the SMTP_* secrets)", file=sys.stderr)
+            if os.environ.get("GITHUB_ACTIONS"):  # a green run that told nobody should at least say so
+                print(
+                    "::warning::This message was NOT delivered: no notification channel is configured. "
+                    "Set the SLACK_WEBHOOK_URL secret, or SMTP_HOST, ALERT_EMAIL_FROM and ALERT_EMAIL_TO "
+                    "(docs/setup-checklist.md)."
+                )
         return 0
     failed = 0
     for name, on, send in (

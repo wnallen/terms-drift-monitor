@@ -339,6 +339,32 @@ def issue_ref(url: object) -> tuple[str, int] | None:
     return f"{m.group(1)}/{m.group(2)}".lower(), int(m.group(3))
 
 
+def alert_display(alert: dict[str, Any], slug: str | None) -> dict[str, str | None]:
+    """What a stored alert may show a person: (severity, conservative_deadline, issue_url), each
+    checked again here.
+
+    `record-alert` validates these on the way in, but register/watch-state.json is in the
+    reviewing agent's write lane and can be edited directly. The digest and the Docket print
+    these fields to lawyers, so a value that is not a severity, a real date, or an issue in
+    this repository is shown as absent rather than as written.
+    """
+    severity = alert.get("severity")
+    deadline = alert.get("conservative_deadline")
+    try:
+        ok = isinstance(deadline, str) and datetime.strptime(deadline, "%Y-%m-%d").strftime("%Y-%m-%d") == deadline
+    except ValueError:
+        ok = False
+    url = alert.get("issue_url")
+    ref = issue_ref(url) if isinstance(url, str) and url.startswith("https://") and len(url) <= 300 else None
+    if ref is not None and slug and ref[0] != slug.lower():
+        ref = None
+    return {
+        "severity": severity if severity in SEVERITIES else None,
+        "conservative_deadline": str(deadline) if ok else None,
+        "issue_url": str(url) if ref is not None else None,
+    }
+
+
 def prune_alerts(state: dict[str, Any], closed: dict[int, str], slug: str) -> tuple[list[str], list[dict[str, Any]]]:
     """Move open alerts whose issue in *this* repository is closed to closed_alerts.
 

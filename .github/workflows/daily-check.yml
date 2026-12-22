@@ -175,7 +175,7 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
           if [ -z "$ANTHROPIC_API_KEY" ] || [ ! -f config/anthropic.json ]; then
-            echo "::warning::No ANTHROPIC_API_KEY secret or config/anthropic.json — the change stays queued in runs/pending/ for the weekly review."
+            echo "::warning::A change was detected but NO REVIEW WILL START: there is no ANTHROPIC_API_KEY secret or no config/anthropic.json. The change stays queued in runs/pending/ and is reviewed only once the agent is set up (docs/setup-checklist.md, steps 2-3) — its weekly run picks up the queue."
             exit 0
           fi
           python scripts/run_now.py --no-follow

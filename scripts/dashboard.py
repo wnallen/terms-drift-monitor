@@ -81,6 +81,9 @@ def _host(url: object) -> str:
 
 
 def _read(path: Path, limit: int) -> str | None:
+    # Records only: a link committed into the lane must not pull another file into the page.
+    if path.is_symlink():
+        return None
     try:
         return path.read_text(encoding="utf-8", errors="replace")[:limit]
     except OSError:
@@ -211,6 +214,7 @@ def collect(root: Path, *, repo_url: str | None = None, demo: bool = False, embe
     _, pending_items = check.read_pending(paths)
     check.refresh_clocks(paths, pending_items)
 
+    slug = (os.environ.get("GITHUB_REPOSITORY") or check.repo_slug(paths.root) or "").lower() or None
     texts: list[str] = []
     text_index: dict[str, int] = {}
     budget = MAX_TOTAL_TEXT_CHARS
@@ -225,17 +229,16 @@ def collect(root: Path, *, repo_url: str | None = None, demo: bool = False, embe
                 if not isinstance(a, dict):
                     continue
                 aid = str(a.get("id") or "")
+                shown = check.alert_display(a, slug)
                 ts = aid.split("/", 1)[1] if "/" in aid else ""
                 alerts.append(
                     {
                         "id": aid,
                         "ts": ts,
                         "open": is_open,
-                        "severity": a.get("severity"),
-                        "issue_url": a.get("issue_url")
-                        if str(a.get("issue_url") or "").startswith("https://")
-                        else None,
-                        "deadline": _iso(a.get("conservative_deadline")),
+                        "severity": shown["severity"],
+                        "issue_url": shown["issue_url"],
+                        "deadline": shown["conservative_deadline"],
                         "raised_at": a.get("raised_at"),
                         "closed_at": a.get("closed_at"),
                         "from_hash": a.get("from_hash"),
