@@ -14,8 +14,12 @@
 #      commit arrived through a merged pull request. Set up the machine account
 #      to leave strict mode.
 #
-# An open SECURITY issue also puts the daily publish job on hold (see
-# daily-check.yml): close it once you have reviewed the push.
+# An open SECURITY issue also puts the daily publish job and the Docket build
+# on hold (hold.yml): close it once you have reviewed the push.
+#
+# This workflow is started by the push it checks, so a push that starts no
+# workflow ("[skip ci]" in the commit message) is never seen here. hold.yml
+# covers that case from the other side: it reads the branch itself.
 #
 # This is DETECTION. Server-side enforcement is a push ruleset where the plan
 # offers one: see docs/hardening.md.
@@ -103,16 +107,30 @@ jobs:
 
             const hits = [];
             let direct = 0;
+            // A force-push to the default branch can REMOVE commits — a merged fix, an alert, a
+            // snapshot — and a rewind adds none, so the per-commit walk below would see nothing.
+            if (context.payload.forced && onDefault && (pusherIsMonitor || strict)) {
+              if (!pusherIsMonitor) direct++;
+              hits.push({ sha: after, files: ['(force-push: the history of the default branch was rewritten; compare what was removed)'] });
+            }
             for (const sha of shas) {
               // getCommit paginates its `files` list; keep reading while pages are full.
               let files = [], commit = null;
               let filesTruncated = false;
-              for (let page = 1; page <= FILE_PAGES; page++) {
-                const { data } = await github.rest.repos.getCommit({ owner, repo, ref: sha, page, per_page: 100 });
-                commit = commit ?? data;
-                files.push(...(data.files || []));
-                if (!data.files || data.files.length < 100) break;
-                if (page === FILE_PAGES) filesTruncated = true;
+              try {
+                for (let page = 1; page <= FILE_PAGES; page++) {
+                  const { data } = await github.rest.repos.getCommit({ owner, repo, ref: sha, page, per_page: 100 });
+                  commit = commit ?? data;
+                  files.push(...(data.files || []));
+                  if (!data.files || data.files.length < 100) break;
+                  if (page === FILE_PAGES) filesTruncated = true;
+                }
+              } catch (e) {
+                // A commit that cannot be read is treated as outside the lane, not waved through.
+                if (!pusherIsMonitor && !strict) throw e;
+                if (!pusherIsMonitor) direct++;
+                hits.push({ sha, files: [`(this commit could not be read: ${e.status || 'error'})`] });
+                continue;
               }
               const email = commit.commit?.author?.email || '';
               const fromMonitor = email === MONITOR_EMAIL || pusherIsMonitor;

@@ -1,0 +1,158 @@
+# The hold: decides whether the repository's own scripts may run with a token,
+# secrets or a drive identity. Called by daily-check.yml (before `publish`) and
+# dashboard.yml (before `build`), so both stop at the same gate.
+#
+# The reviewing agent's token can push to scripts/ on the default branch. The
+# tripwire (protected-paths-guard.yml) reports such a push, but it is itself
+# started by the push, and a push can arrive without starting it. So this job
+# does not rely on the tripwire having run. It holds when:
+#
+#   1. a SECURITY issue from the tripwire is open, or was closed by the
+#      monitor's own account;
+#   2. the tripwire is still running for the commit about to be used (the hold
+#      waits for it, then looks for the issue);
+#   3. history was rewritten since the last fully successful daily check
+#      (a force-push that rewinds the branch shows the tripwire no commits);
+#   4. a commit since then asked GitHub to skip workflows ("[skip ci]" and its
+#      relatives): the tripwire never saw that push.
+#
+# 3 and 4 are released by a person: run daily-check by hand with "reviewed"
+# ticked once the commits have been looked at. Starting a workflow by hand needs
+# Actions write access, which the agent's token does not have. 1 is released by
+# closing the issue, as before.
+#
+# It checks out NOTHING and runs no repository code. `sha` is the commit it
+# vouches for: callers check out exactly that commit, not the branch.
+name: hold
+on:
+  workflow_call:
+    inputs:
+      reviewed:
+        description: A person has reviewed the commits since the last successful daily check.
+        type: boolean
+        default: false
+    outputs:
+      sha:
+        description: The default-branch commit this hold vouches for.
+        value: ${{ jobs.hold.outputs.sha }}
+
+permissions: {}
+
+jobs:
+  hold:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+    outputs:
+      sha: ${{ steps.hold.outputs.sha }}
+    steps:
+      - name: Hold unless the default branch is safe to run
+        id: hold
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        env:
+          MONITOR_ACTORS: ${{ vars.MONITOR_ACTORS }}
+          REVIEWED: ${{ inputs.reviewed }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const ACTORS = (process.env.MONITOR_ACTORS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+            const reviewed = process.env.REVIEWED === 'true';
+            const branch = context.payload.repository?.default_branch
+              || (await github.rest.repos.get({ owner, repo })).data.default_branch;
+            const RELEASE = 'When you have reviewed those commits, run the daily-check workflow by hand with "reviewed" ticked.';
+
+            // The commit everything below is about. Callers check out this sha, so nothing
+            // pushed after this line is run on the strength of this hold.
+            const sha = (await github.rest.repos.getBranch({ owner, repo, branch })).data.commit.sha;
+            core.setOutput('sha', sha);
+
+            // 2. Let the tripwire finish for this commit: it takes about a minute, and a check
+            // that starts inside that minute would otherwise find no issue yet.
+            for (let waited = 0; ; waited += 15) {
+              const { data } = await github.rest.actions.listWorkflowRuns({
+                owner, repo, workflow_id: 'protected-paths-guard.yml', head_sha: sha, per_page: 50,
+              });
+              if (!(data.workflow_runs || []).some(r => r.status !== 'completed')) break;
+              if (waited >= 300) {
+                core.setFailed(`On hold: the tripwire has not finished checking ${sha.slice(0, 12)}. Run this workflow again when it has.`);
+                return;
+              }
+              await new Promise(r => setTimeout(r, 15000));
+            }
+
+            // 1. A tripwire issue is recognised by who CREATED it: the workflow's own identity, which
+            // nobody can edit afterwards. Its title and labels are only a second way in — the
+            // reviewing agent has Issues write and could retitle or unlabel an issue to hide it.
+            const BOT = 'github-actions[bot]';
+            const mine = i => !i.pull_request && (
+              i.user?.login === BOT
+              || ((i.title || '').startsWith('SECURITY:') && (i.labels || []).some(l => (l.name || l) === 'security'))
+            );
+            const open = (await github.paginate(github.rest.issues.listForRepo, {
+              owner, repo, state: 'open', per_page: 100,
+            })).filter(mine);
+            if (open.length) {
+              core.setFailed(`On hold: SECURITY issue #${open[0].number} is open. Review the push it names, then close it.`);
+              return;
+            }
+            // An issue the monitor's own account closed has not been reviewed by a person.
+            const since = new Date(Date.now() - 30 * 86400 * 1000).toISOString();
+            const closed = (await github.paginate(github.rest.issues.listForRepo, {
+              owner, repo, state: 'closed', since, per_page: 100, sort: 'updated',
+            })).filter(mine);
+            for (const i of closed) {
+              const { data } = await github.rest.issues.get({ owner, repo, issue_number: i.number });
+              if (ACTORS.includes((data.closed_by?.login || '').toLowerCase())) {
+                core.setFailed(`On hold: SECURITY issue #${i.number} was closed by the monitor's own account (${data.closed_by.login}), not by a person. Reopen and review it.`);
+                return;
+              }
+            }
+
+            // 3 and 4. Everything since the last daily check that ran to the end, read from the
+            // branch itself rather than from what the tripwire was shown.
+            if (reviewed) {
+              core.notice('A person marked the commits since the last successful daily check as reviewed.');
+              return;
+            }
+            const { data: runs } = await github.rest.actions.listWorkflowRuns({
+              owner, repo, workflow_id: 'daily-check.yml', branch, status: 'success', per_page: 1,
+            });
+            const anchor = runs.workflow_runs?.[0]?.head_sha;
+            if (!anchor) {
+              core.notice('No daily check has completed yet, so there is no earlier commit to compare with.');
+              return;
+            }
+            if (anchor === sha) return;
+            // Markers that stop GitHub starting push workflows (the tripwire among them).
+            const SKIP = /\[(?:skip ci|ci skip|no ci|skip actions|actions skip)\]|^skip-checks:\s*true\s*$/im;
+            const PAGES = 10;
+            const skipped = [];
+            for (let page = 1; page <= PAGES; page++) {
+              let data;
+              try {
+                ({ data } = await github.rest.repos.compareCommitsWithBasehead({
+                  owner, repo, basehead: `${anchor}...${sha}`, per_page: 100, page,
+                }));
+              } catch (e) {
+                core.setFailed(`On hold: the commits since the last successful daily check (${anchor.slice(0, 12)}) could not be read (${e.status || e.message}). If that commit no longer exists, history was rewritten. ${RELEASE}`);
+                return;
+              }
+              if (data.status !== 'ahead' && data.status !== 'identical') {
+                core.setFailed(`On hold: the default branch no longer contains ${anchor.slice(0, 12)}, the commit of the last successful daily check — its history was rewritten (a force-push). The tripwire cannot see what a rewind removed. ${RELEASE}`);
+                return;
+              }
+              for (const c of data.commits || []) {
+                if (SKIP.test(c.commit?.message || '')) skipped.push(c.sha.slice(0, 12));
+              }
+              if (!data.commits || data.commits.length < 100) break;
+              if (page === PAGES) {
+                core.setFailed(`On hold: more than ${PAGES * 100} commits since the last successful daily check; the rest could not be read. ${RELEASE}`);
+                return;
+              }
+            }
+            if (skipped.length) {
+              core.setFailed(`On hold: commit(s) ${skipped.slice(0, 10).join(', ')} asked GitHub to skip workflows, so the tripwire never checked that push. ${RELEASE}`);
+            }
