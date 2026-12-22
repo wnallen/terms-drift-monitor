@@ -727,7 +727,7 @@ class RenderGuardTests(unittest.TestCase):
         self.assertIn("navigation left https", str(cm.exception))
         self.assertFalse(out.exists(), "no error-page snapshot should be written")
 
-        
+
 class CurlSizeCapTests(unittest.TestCase):
     def test_oversize_file_curl_did_not_abort_is_still_rejected(self) -> None:
         # Modern curl aborts a no-Content-Length transfer at --max-filesize itself, but an
