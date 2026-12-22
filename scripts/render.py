@@ -35,6 +35,14 @@ NAV_TIMEOUT_MS = 45_000
 SETTLE_TIMEOUT_MS = 15_000
 MAX_HTML_BYTES = 25 * 1024 * 1024
 USER_AGENT = "Mozilla/5.0 (compatible; TermsDriftMonitor/1.0; headless)"
+# The curl path refuses any non-https redirect (`--proto-redir =https`); the browser
+# path must match it, so an https page cannot silently downgrade to http. data:/blob:
+# stay allowed for JavaScript that builds content locally without leaving the page.
+ALLOWED_SCHEMES = ("https", "data", "blob")
+
+
+def scheme_allowed(url: str) -> bool:
+    return url.split(":", 1)[0].lower() in ALLOWED_SCHEMES
 
 
 def renderer_id() -> str:
@@ -55,8 +63,7 @@ def render(url: str, out_path: str) -> dict[str, str]:
             page = ctx.new_page()
 
             def guard(route):
-                scheme = route.request.url.split(":", 1)[0].lower()
-                if scheme in ("http", "https", "data", "blob"):
+                if scheme_allowed(route.request.url):
                     route.continue_()
                 else:
                     route.abort()
@@ -68,6 +75,13 @@ def render(url: str, out_path: str) -> dict[str, str]:
             # A page that never goes network-idle still has a DOM worth reading.
             with contextlib.suppress(Exception):
                 page.wait_for_load_state("networkidle", timeout=SETTLE_TIMEOUT_MS)
+            # Mirror curl's --proto-redir =https: a redirect that lands off https is a failure,
+            # never a snapshot of the downgraded page (registered URLs are always https).
+            # Checked after the settle, so a script or meta-refresh hop off https after load
+            # is caught too — otherwise the tab lands on chrome-error:// and that error page
+            # gets snapshotted as a successful fetch, which can raise a false drift alert.
+            if not page.url.lower().startswith("https://"):
+                raise RuntimeError("navigation left https")
             html = page.content().encode("utf-8")
             if len(html) > MAX_HTML_BYTES:
                 raise RuntimeError(f"rendered page exceeds {MAX_HTML_BYTES} bytes")

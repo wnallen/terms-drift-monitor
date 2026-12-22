@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import check  # noqa: E402
+import render  # noqa: E402
 
 PAGE_V1 = b"<html><body><nav>menu</nav><main><h1>DPA</h1><p>Effective: 1 Jan 2025</p><h2>1. Scope</h2><p>Clause one.</p><h2>2. Subprocessors</h2><p>AWS (US).</p></main></body></html>"
 PAGE_V2 = PAGE_V1.replace(b"AWS (US).", b"AWS (US). Snowflake (EU).")
@@ -671,6 +672,60 @@ class HelperTests(unittest.TestCase):
             self.assertIn("0 checked", r.stderr)
             self.assertTrue((work / "worklist.json").exists())
             self.assertEqual(json.loads((root / "register" / "watch-state.json").read_text()), {})
+
+
+class RenderGuardTests(unittest.TestCase):
+    def test_browser_fetch_refuses_non_https_like_curl(self) -> None:
+        # The browser route guard must match curl's --proto-redir =https: an https page
+        # that redirects or pulls a sub-resource over http is refused, not snapshotted.
+        self.assertTrue(render.scheme_allowed("https://trust.globex.example/subprocessors"))
+        self.assertFalse(render.scheme_allowed("http://trust.globex.example/subprocessors"))
+        self.assertFalse(render.scheme_allowed("ftp://trust.globex.example/x"))
+        self.assertFalse(render.scheme_allowed("file:///etc/passwd"))
+        # data:/blob: stay allowed for JavaScript that builds content locally.
+        self.assertTrue(render.scheme_allowed("data:text/html,<p>hi</p>"))
+        self.assertTrue(render.scheme_allowed("blob:https://trust.globex.example/9f2c"))
+        self.assertNotIn("http", render.ALLOWED_SCHEMES)
+
+    def test_hop_off_https_after_load_is_refused_not_snapshotted(self) -> None:
+        # A page that starts on https but hops to http *after* load (location.href /
+        # meta refresh) must fail, not have Chromium's error page saved as a success.
+        # The guard has to run after the settle wait for this to be caught.
+        class FakePage:
+            def __init__(self) -> None:
+                self.url = "https://trust.globex.example/subprocessors"
+
+            def route(self, _pattern: str, _handler: Any) -> None:
+                pass
+
+            def goto(self, _url: str, **_kw: Any) -> Any:
+                return mock.Mock(status=200)
+
+            def wait_for_load_state(self, *_a: Any, **_kw: Any) -> None:
+                # The script/meta-refresh hop lands the tab on Chromium's error page.
+                self.url = "chrome-error://chromewebdata/"
+
+            def content(self) -> str:  # pragma: no cover - must never be reached
+                raise AssertionError("content() read after the page left https")
+
+        page = FakePage()
+        browser = mock.Mock()
+        browser.new_context.return_value.new_page.return_value = page
+        chromium = mock.Mock()
+        chromium.launch.return_value = browser
+        pw = mock.MagicMock()
+        pw.__enter__.return_value = mock.Mock(chromium=chromium)
+        fake_api = mock.Mock()
+        fake_api.sync_playwright.return_value = pw
+
+        out = Path(tempfile.mkdtemp()) / "page.html"
+        with (
+            mock.patch.dict(sys.modules, {"playwright.sync_api": fake_api}),
+            self.assertRaises(RuntimeError) as cm,
+        ):
+            render.render("https://trust.globex.example/subprocessors", str(out))
+        self.assertIn("navigation left https", str(cm.exception))
+        self.assertFalse(out.exists(), "no error-page snapshot should be written")
 
 
 class CurlSizeCapTests(unittest.TestCase):
