@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -739,7 +740,8 @@ class FileAlertsTests(DailyTestCase):
         with mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(output)}):
             self.run_cli("file", "--out", str(self.out))
         self.assertEqual(self.created(), [])
-        self.assertFalse(output.exists())  # announced when it was filed, not again
+        # The run that opened it never linked it, so its notice may not have gone out: say it again.
+        self.assertIn("https://github.com/O/R/issues/5", output.read_text(encoding="utf-8"))
         self.run_cli("apply", "--from", str(self.out))
         self.assertEqual(self.state()["acme-dpa"]["open_alerts"][0]["issue_url"], "https://github.com/O/R/issues/5")
 
@@ -778,6 +780,26 @@ class FileAlertsTests(DailyTestCase):
         with mock.patch.object(file_alerts, "api", refuse):
             self.assertEqual(self.run_cli("file", "--out", str(self.out)), 1)
         self.assertEqual(json.loads(self.out.read_text())["failed"][0]["id"], "acme-dpa/2026-11-03T0823Z")
+
+    def test_one_issue_per_alert_and_a_bounded_number_per_run(self) -> None:
+        state = self.state()
+        alert = state["acme-dpa"]["open_alerts"][0]
+        state["acme-dpa"]["open_alerts"] = [alert, dict(alert)]  # the same alert listed twice
+        check.save_state(self.paths.state, state)
+        self.assertEqual(self.run_cli("file", "--out", str(self.out)), 0)
+        self.assertEqual(len(self.created()), 1)
+        self.run_cli("apply", "--from", str(self.out))
+        self.assertEqual(
+            [a["issue_url"] for a in self.state()["acme-dpa"]["open_alerts"]], ["https://github.com/O/R/issues/7"] * 2
+        )
+        # A state file listing far more alerts than a day produces: some are filed, the run fails.
+        many = [{**alert, "id": f"acme-dpa/2026-11-{d:02d}T{h:02d}00Z"} for d in range(1, 11) for h in range(5)]
+        state["acme-dpa"]["open_alerts"] = many
+        check.save_state(self.paths.state, state)
+        self.calls.clear()
+        self.assertEqual(self.run_cli("file", "--out", str(self.out)), 1)
+        self.assertEqual(len(self.created()), file_alerts.MAX_NEW_PER_RUN)
+        self.assertEqual(len(json.loads(self.out.read_text())["failed"]), len(many) - file_alerts.MAX_NEW_PER_RUN)
 
     def test_a_watch_health_alert_gets_its_own_title_and_label(self) -> None:
         state = self.state()
@@ -955,6 +977,50 @@ class TripwireTests(unittest.TestCase):
         skill = (ROOT / ".claude" / "skills" / "terms-drift-monitor-run" / "SKILL.md").read_text(encoding="utf-8")
         self.assertNotIn("WITHOUT an Authorization header", skill)
         self.assertIn("Do not file a GitHub issue", skill)
+
+    @unittest.skipUnless(shutil.which("node"), "needs node to run the hold's script")
+    def test_an_open_alert_issue_does_not_hold_but_a_disguised_security_issue_does(self) -> None:
+        # file-alerts.yml opens alert issues as github-actions[bot], the identity the hold knows
+        # tripwire issues by. The script is run here against a fake GitHub (tests/hold_harness.js).
+        bot = {"login": "github-actions[bot]"}
+        alert = "[material] Acme — DPA changed — act by 2026-12-02"
+        security = "SECURITY: monitor commit modified paths outside its lane"
+
+        def issue(title: str, state: str = "open", **extra: Any) -> dict[str, Any]:
+            return {"number": 7, "state": state, "user": bot, "title": title, "labels": [], "events": [], **extra}
+
+        def renamed(old: str, new: str) -> dict[str, Any]:
+            return {"event": "renamed", "rename": {"from": old, "to": new}, "created_at": "2026-12-01T00:00:00Z"}
+
+        cases: list[tuple[str, dict[str, Any], str, bool]] = [
+            ("an open alert", issue(alert), "", False),
+            ("a watch-health alert", issue("[watch-health] Acme — DPA cannot be read: not being monitored"), "", False),
+            ("an alert a person retitled", issue("Jo has this", events=[renamed(alert, "Jo has this")]), "", False),
+            ("an alert the machine account closed", issue(alert, "closed", closed_by={"login": "m"}), "m", False),
+            ("a tripwire issue", issue(security, labels=[{"name": "security"}]), "", True),
+            ("a tripwire issue retitled as an alert", issue(alert, events=[renamed(security, alert)]), "", True),
+            ("an issue whose history cannot be read", issue(alert, eventsError=True), "", True),
+            (
+                "a retitled tripwire issue the machine account closed",
+                issue(alert, "closed", events=[renamed(security, alert)], closed_by={"login": "m"}),
+                "m",
+                True,
+            ),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "hold.js"
+            script.write_text(self.hold_script(), encoding="utf-8")
+            for name, item, actors, held in cases:
+                with self.subTest(name):
+                    scenario = Path(tmp) / "scenario.json"
+                    scenario.write_text(json.dumps({"issues": [item], "actors": actors}), encoding="utf-8")
+                    done = subprocess.run(
+                        ["node", str(ROOT / "tests" / "hold_harness.js"), str(script), str(scenario)],
+                        capture_output=True,
+                        text=True,
+                        check=True,
+                    )
+                    self.assertEqual(bool(json.loads(done.stdout)["failed"]), held, done.stdout)
 
     def test_the_tripwire_fails_closed_when_a_push_is_too_large_to_read(self) -> None:
         guard = self.workflow("protected-paths-guard.yml")["jobs"]["guard"]["steps"][0]["with"]["script"]

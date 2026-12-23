@@ -19,7 +19,12 @@
 # never runs code the hold did not vouch for. The notice goes out through
 # send-notice.yml, which runs no repository code; an issue opened with the
 # workflow token starts no other workflow, so notify-on-alert.yml does not fire
-# for these and nothing is sent twice.
+# for these. An alert is announced by the run that links its issue: normally
+# once, twice only if an earlier run filed the issue and then failed.
+#
+# These issues are opened by the same identity as the tripwire's SECURITY
+# issues. hold.yml tells them apart by the title each was created with, so an
+# open alert does not put the monitor on hold.
 name: file-alerts
 on:
   push:
@@ -107,9 +112,9 @@ jobs:
     if: failure()
     uses: ./.github/workflows/send-notice.yml
     with:
-      subject: "Terms Drift Monitor: a reviewed alert could NOT be filed as an issue"
+      subject: >-
+        ${{ needs.hold.result == 'success' && 'Terms Drift Monitor: a reviewed alert could NOT be filed as an issue' || 'Terms Drift Monitor: filing of alert issues is ON HOLD' }}
       body: |
-        The reviewing agent recorded an alert, but its GitHub issue could not be filed or linked. The analysis is committed under alerts/ and shows on the Docket.
-        If the run log shows "On hold", filing is stopped until a person acts: the log says what to review and how to release it.
+        ${{ needs.hold.result == 'success' && 'The reviewing agent recorded an alert, but its GitHub issue could not be filed or linked. The analysis is committed under alerts/ and shows on the Docket.' || 'Alert issues are not being filed: the run log says "On hold", with what to review and how to release it. Any alert the reviewing agent has recorded stays committed under alerts/ and shows on the Docket, but has no issue and has not been announced.' }}
         It is retried after the next daily check. Run log: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     secrets: inherit

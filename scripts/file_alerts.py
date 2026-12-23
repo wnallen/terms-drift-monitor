@@ -13,10 +13,13 @@ call to the issues API from the sandbox is refused. So the issue is filed here, 
 `file` changes nothing in the working tree, so the workflow can retry `apply` on a newer
 commit when its push loses a race. A second run never files twice: each issue carries a
 marker naming its alert, and an issue this workflow already opened for an alert is reused.
+A reused issue is announced again: the run that opened it did not get as far as linking it,
+so its notice may never have gone out, and a second notice costs less than a missed one.
 
 The state file is in the agent's write lane, so nothing in it is trusted as written: the
 title is built from the register (human-owned) plus a severity and a deadline that are
-checked here, and an alert whose id does not name a watch in the register is skipped.
+checked here, an alert whose id does not name a watch in the register is skipped, and one
+run opens at most MAX_NEW_PER_RUN issues (the rest wait for the next run, and the run fails).
 The body is the agent's analysis, which quotes counterparty text; only titles and links
 leave GitHub (the workflow's notice).
 
@@ -47,6 +50,7 @@ HEALTH_LABEL = "watch-health"
 DISCLAIMER = "_Draft for attorney review — not legal advice. Detection by the monitor is not contractual notice._"
 BODY_MAX_CHARS = 60000  # GitHub refuses an issue body over 65,536 characters
 TITLE_MAX_CHARS = 240
+MAX_NEW_PER_RUN = 20  # a state file listing hundreds of alerts is a fault or an attack, not a busy day
 LABEL_COLORS = {check.ALERT_LABEL: "b60205", HEALTH_LABEL: "fbca04"}
 
 
@@ -96,6 +100,7 @@ def candidates(state: dict[str, Any], reg: dict[str, Any]) -> tuple[list[dict[st
     watches = {w.get("id"): w for w in reg.get("watches") or [] if isinstance(w, dict)}
     out: list[dict[str, Any]] = []
     skipped: list[str] = []
+    seen: set[str] = set()
     for wid, entry in sorted(state.items()):
         if not isinstance(entry, dict):
             continue
@@ -115,6 +120,9 @@ def candidates(state: dict[str, Any], reg: dict[str, Any]) -> tuple[list[dict[st
             if shown["severity"] is None:
                 skipped.append(f"{alert_id}: severity is not one this monitor writes")
                 continue
+            if alert_id in seen:  # one issue per alert; `apply` links every entry that carries the id
+                continue
+            seen.add(alert_id)
             out.append(
                 {
                     "id": alert_id,
@@ -229,11 +237,17 @@ def cmd_file(root: Path, out_path: Path) -> int:
             todo = []
         else:
             ensure_labels(slug, {check.ALERT_LABEL} | {HEALTH_LABEL if c["health"] else c["severity"] for c in todo})
+    opened = 0
     for c in todo:
         title = issue_title(c)
         url = known.get(marker(c["id"]))
         new = url is None
+        if new and opened >= MAX_NEW_PER_RUN:
+            error = f"more than {MAX_NEW_PER_RUN} new alerts in one run: left for the next run"
+            result["failed"].append({"id": c["id"], "error": error})
+            continue
         if new:
+            opened += 1
             labels = [check.ALERT_LABEL, HEALTH_LABEL if c["health"] else c["severity"]]
             try:
                 made = api(
@@ -248,14 +262,15 @@ def cmd_file(root: Path, out_path: Path) -> int:
         result["filed"].append({"id": c["id"], "url": url, "title": title, "new": new})
     out_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
 
-    fresh = [f for f in result["filed"] if f["new"]]
-    if fresh:
-        write_output("subject", "Amendment alert" if len(fresh) == 1 else f"{len(fresh)} amendment alerts")
+    # Everything this run links is announced, reused issues included (see the module docstring).
+    announce = result["filed"]
+    if announce:
+        write_output("subject", "Amendment alert" if len(announce) == 1 else f"{len(announce)} amendment alerts")
         write_output(
             "body",
             "\n".join(
                 line
-                for f in fresh
+                for f in announce
                 for line in (f["title"], f"Analysis, exposure, deadlines and next steps: {f['url']}")
             ),
         )

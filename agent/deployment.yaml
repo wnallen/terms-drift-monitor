@@ -5,7 +5,7 @@
 #   1. .github/workflows/daily-check.yml, the moment its model-free check queues
 #      a change (scripts/run_now.py --no-follow). This is the normal path.
 #   2. The weekly cron below, as a BACKSTOP: it reviews anything still queued in
-#      runs/pending/ (a wake-up that failed, a session that ran out of budget)
+#      runs/pending/ (a wake-up that failed, a session that ran out of budget).
 #      On a quiet week it finds nothing and ends.
 #
 # Each firing creates a fresh session that mounts this repository and runs the
