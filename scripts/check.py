@@ -303,12 +303,12 @@ def clean_error(msg: str) -> str:
 
 def closed_issues(slug: str) -> dict[int, str]:
     """{issue number: closed_at} for every closed alert issue — one list call per 100 issues
-    instead of one GET per open alert. No Authorization header: the platform's proxy injects it."""
+    instead of one GET per open alert. Run from GitHub Actions: the agent's sandbox has no issues access."""
     out: dict[int, str] = {}
     for page in range(1, 6):
         url = f"https://api.github.com/repos/{slug}/issues?labels={ALERT_LABEL}&state=closed&per_page=100&page={page}"
         headers = {"Accept": "application/vnd.github+json", "User-Agent": USER_AGENT}
-        token = os.environ.get("GITHUB_TOKEN")  # set in GitHub Actions; in the agent sandbox the proxy injects it
+        token = os.environ.get("GITHUB_TOKEN")  # the workflow token
         if token:
             headers["Authorization"] = f"Bearer {token}"
         req = urllib.request.Request(url, headers=headers)
@@ -1248,7 +1248,9 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("id")
     a.add_argument("--run-ts", required=True, help="the item's detected_run_ts (its runs/pending/ file)")
     a.add_argument("--severity", required=True, choices=SEVERITIES)
-    a.add_argument("--issue-url", help="html_url of the GitHub issue, exactly as the API returned it")
+    a.add_argument(
+        "--issue-url", help="html_url of the GitHub issue, if one exists already (file-alerts.yml fills it in)"
+    )
     a.add_argument("--conservative-deadline", help="YYYY-MM-DD: the earliest conservative deadline in `clocks`, if any")
     args = ap.parse_args(argv)
 

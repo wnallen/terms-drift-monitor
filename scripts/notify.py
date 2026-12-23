@@ -7,7 +7,7 @@ Three messages, all plain and short enough to read on a phone:
                   from runs/pending/<RUN_TS>.json: which document, which
                   agreements, and the deadline arithmetic. Sent BEFORE any
                   model has looked at it, so it says "unclassified".
-  issue           The classified alert, when the reviewing agent files an
+  issue           A classified alert, from an
                   `amendment-alert` issue (ISSUE_TITLE / ISSUE_URL / ISSUE_LABELS).
   digest          Weekly proof of life: what is watched, what is failing, what
                   is open and when it is due.

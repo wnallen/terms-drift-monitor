@@ -132,10 +132,10 @@ register's timezone, so a page built yesterday still counts correctly today.
                                          Claude agent (Anthropic Managed Agents)
                                           mounts this repo, no route to the web
                                           reads runs/pending/ → classify → exposure
-                                          → confirm clocks → GitHub issue → push
+                                          → confirm clocks → analysis → push
                                                             │
                                                             ▼
-                                  notify-on-alert.yml → Slack / email
+                              file-alerts.yml → GitHub issue → Slack / email
 ```
 
 Design choices worth knowing:
@@ -173,7 +173,7 @@ Design choices worth knowing:
 | `runs/pending/` | daily check | Queue of detected changes awaiting review. Empty when everything is reviewed. |
 | `runs/` | agent | One report per review session. |
 | `.github/ISSUE_TEMPLATE/` | you | The two forms. |
-| `.github/workflows/` | you | `daily-check` (detect), `notify-on-alert` (deliver), `intake` (forms → PRs), `dashboard` (build the Docket), `ci`, `protected-paths-guard` (tripwire), `hold` (the gate before any job that runs scripts with secrets), `send-notice` (the sender; runs no repository code), `test-notice` (check your Slack/email secrets). |
+| `.github/workflows/` | you | `daily-check` (detect), `file-alerts` (file the issue for each reviewed alert and deliver it), `notify-on-alert` (deliver an alert issue a person opens), `intake` (forms → PRs), `dashboard` (build the Docket), `ci`, `protected-paths-guard` (tripwire), `hold` (the gate before any job that runs scripts with secrets), `send-notice` (the sender; runs no repository code), `test-notice` (check your Slack/email secrets). |
 | `.claude/skills/terms-drift-monitor-run/` | you (via PR) | The review methodology the agent follows. |
 | `agent/` | you | Agent, environment, and deployment definitions. |
 | `scripts/dashboard.py`, `scripts/dashboard/` | you | The Docket page and calendar feed (above). `scripts/demo.py` writes the invented dataset behind `--demo`. `scripts/deliver.py` puts the built page in a firm drive when `DOCKET_DRIVE` is set. |
@@ -185,7 +185,7 @@ Design choices worth knowing:
 
 > **Run your monitor from a private repository.** This repository is a template.
 > Once it is running, the monitor commits the text of every watched document, and the
-> agent writes analyses and opens issues that name your agreements, owners, renewal
+> agent writes analyses, filed as issues, that name your agreements, owners, renewal
 > dates and deadlines. In a public repository anyone can read all of that. Click
 > **Use this template → Create a new repository**, choose **Private**, and set up
 > that copy. Do not add real watches to a public fork.

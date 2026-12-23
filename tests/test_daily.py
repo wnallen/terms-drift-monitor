@@ -1,5 +1,5 @@
 """Tests for the daily model-free check: handoff queue, clocks, health checks, rendered fetch,
-the publish gate, notifications and the issue-form intake."""
+the publish gate, notifications, issue filing and the issue-form intake."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -27,6 +28,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 import check  # noqa: E402
 import clocks  # noqa: E402
+import file_alerts  # noqa: E402
 import harden  # noqa: E402
 import intake  # noqa: E402
 import notify  # noqa: E402
@@ -660,6 +662,157 @@ class PublishTests(DailyTestCase):
             self.assertTrue(any(p.fullmatch(note) for p in check.NOTE_RES), note)
 
 
+class FileAlertsTests(DailyTestCase):
+    """The workflow, not the agent, files the issue: scripts/file_alerts.py."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.three_days()
+        args = ["--run-ts", "2026-11-03T0823Z", "--severity", "material", "--conservative-deadline", "2026-12-02"]
+        with contextlib.redirect_stdout(io.StringIO()):
+            check.main(["--root", str(self.root), "record-alert", "acme-dpa", *args])
+        analysis = self.root / "alerts" / "acme-dpa" / "2026-11-03T0823Z" / "analysis.md"
+        analysis.write_text("## What changed\n\nA training clause, see https://evil.example\n", encoding="utf-8")
+        self.calls: list[tuple[str, str, Any]] = []
+        self.issues: list[dict[str, Any]] = []
+        self.out = self.root / "filed.json"
+        env = {"GITHUB_REPOSITORY": "O/R", "DEFAULT_BRANCH": "main", "GITHUB_OUTPUT": ""}
+        for patch in (mock.patch.object(file_alerts, "api", self.api), mock.patch.dict(os.environ, env)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def api(self, method: str, path: str, body: Any = None) -> Any:
+        self.calls.append((method, path, body))
+        if method == "GET":
+            return self.issues
+        if path.endswith("/labels"):
+            raise file_alerts.ApiError("POST /repos/O/R/labels: HTTP 422 Validation Failed")
+        return {"html_url": "https://github.com/O/R/issues/7"}
+
+    def run_cli(self, *args: str) -> int:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            return file_alerts.main(["--root", str(self.root), *args])
+
+    def created(self) -> list[Any]:
+        return [b for m, p, b in self.calls if m == "POST" and p.endswith("/issues")]
+
+    def test_files_one_issue_and_links_it(self) -> None:
+        output = self.root / "gh-output"
+        with mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(output)}):
+            self.assertEqual(self.run_cli("file", "--out", str(self.out)), 0)
+        (made,) = self.created()
+        # Register fields, the checked severity and the checked date: nothing the agent or a page wrote.
+        self.assertEqual(made["title"], "[material] Acme — DPA changed — act by 2026-12-02")
+        self.assertEqual(made["labels"], ["amendment-alert", "material"])
+        self.assertTrue(made["body"].startswith("<!-- terms-drift-alert: acme-dpa/2026-11-03T0823Z -->"))
+        self.assertIn("https://github.com/O/R/blob/main/alerts/acme-dpa/2026-11-03T0823Z/diff.md", made["body"])
+        self.assertIn("A training clause", made["body"])
+        self.assertTrue(made["body"].endswith(file_alerts.DISCLAIMER))
+        # The notice carries the title and the issue link, not the analysis.
+        notice = output.read_text(encoding="utf-8")
+        self.assertIn("Amendment alert", notice)
+        self.assertIn("https://github.com/O/R/issues/7", notice)
+        self.assertNotIn("evil.example", notice)
+        # `file` leaves the tree alone; `apply` links, and is idempotent.
+        self.assertIsNone(self.state()["acme-dpa"]["open_alerts"][0]["issue_url"])
+        self.assertEqual(self.run_cli("apply", "--from", str(self.out)), 0)
+        self.assertEqual(self.run_cli("apply", "--from", str(self.out)), 0)
+        self.assertEqual(self.state()["acme-dpa"]["open_alerts"][0]["issue_url"], "https://github.com/O/R/issues/7")
+        # Linked alerts are not filed again.
+        self.calls.clear()
+        self.assertEqual(self.run_cli("file", "--out", str(self.out)), 0)
+        self.assertEqual(self.calls, [])
+
+    def test_an_issue_already_filed_is_reused_only_if_the_workflow_opened_it(self) -> None:
+        mark = "<!-- terms-drift-alert: acme-dpa/2026-11-03T0823Z -->"
+        theirs = {"html_url": "https://github.com/O/R/issues/3", "user": {"login": "some-bot"}, "body": mark}
+        ours = {
+            "html_url": "https://github.com/O/R/issues/5",
+            "user": {"login": "github-actions[bot]"},
+            "body": mark + "\n",
+        }
+        self.issues = [theirs]
+        self.run_cli("file", "--out", str(self.out))
+        self.assertEqual(len(self.created()), 1)  # an issue someone else opened cannot stand in for the alert
+        self.calls.clear()
+        self.issues = [theirs, ours]
+        output = self.root / "gh-output"
+        with mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(output)}):
+            self.run_cli("file", "--out", str(self.out))
+        self.assertEqual(self.created(), [])
+        # The run that opened it never linked it, so its notice may not have gone out: say it again.
+        self.assertIn("https://github.com/O/R/issues/5", output.read_text(encoding="utf-8"))
+        self.run_cli("apply", "--from", str(self.out))
+        self.assertEqual(self.state()["acme-dpa"]["open_alerts"][0]["issue_url"], "https://github.com/O/R/issues/5")
+
+    def test_state_the_agent_could_have_edited_is_not_trusted(self) -> None:
+        state = self.state()
+        alert = state["acme-dpa"]["open_alerts"][0]
+        state["acme-dpa"]["open_alerts"] = [
+            {**alert, "severity": "URGENT https://evil.example"},
+            {**alert, "id": "acme-dpa/../../etc"},
+            {**alert, "conservative_deadline": "soon"},
+        ]
+        state["ghost"] = {"open_alerts": [{**alert, "id": "ghost/2026-11-03T0823Z"}]}
+        check.save_state(self.paths.state, state)
+        self.run_cli("file", "--out", str(self.out))
+        (made,) = self.created()
+        self.assertEqual(made["title"], "[material] Acme — DPA changed")  # the bad date is dropped, not printed
+        self.assertEqual(len(json.loads(self.out.read_text())["skipped"]), 3)
+        # A link outside this repository is never written into the state file.
+        self.out.write_text(json.dumps({"filed": [{"id": alert["id"], "url": "https://github.com/x/y/issues/1"}]}))
+        self.run_cli("apply", "--from", str(self.out))
+        self.assertFalse(any(a.get("issue_url") for a in self.state()["acme-dpa"]["open_alerts"]))
+
+    def test_a_failed_filing_fails_the_run_and_a_symlinked_analysis_is_not_read(self) -> None:
+        analysis = self.root / "alerts" / "acme-dpa" / "2026-11-03T0823Z" / "analysis.md"
+        analysis.unlink()
+        analysis.symlink_to(self.paths.register)
+        self.run_cli("file", "--out", str(self.out))
+        self.assertIn("No analysis file was committed", self.created()[0]["body"])
+        self.assertNotIn("counterparty", self.created()[0]["body"])
+
+        def refuse(method: str, path: str, body: Any = None) -> Any:
+            if method == "POST" and path.endswith("/issues"):
+                raise file_alerts.ApiError("POST /repos/O/R/issues: HTTP 403 Resource not accessible")
+            return self.api(method, path, body)
+
+        with mock.patch.object(file_alerts, "api", refuse):
+            self.assertEqual(self.run_cli("file", "--out", str(self.out)), 1)
+        self.assertEqual(json.loads(self.out.read_text())["failed"][0]["id"], "acme-dpa/2026-11-03T0823Z")
+
+    def test_one_issue_per_alert_and_a_bounded_number_per_run(self) -> None:
+        state = self.state()
+        alert = state["acme-dpa"]["open_alerts"][0]
+        state["acme-dpa"]["open_alerts"] = [alert, dict(alert)]  # the same alert listed twice
+        check.save_state(self.paths.state, state)
+        self.assertEqual(self.run_cli("file", "--out", str(self.out)), 0)
+        self.assertEqual(len(self.created()), 1)
+        self.run_cli("apply", "--from", str(self.out))
+        self.assertEqual(
+            [a["issue_url"] for a in self.state()["acme-dpa"]["open_alerts"]], ["https://github.com/O/R/issues/7"] * 2
+        )
+        # A state file listing far more alerts than a day produces: some are filed, the run fails.
+        many = [{**alert, "id": f"acme-dpa/2026-11-{d:02d}T{h:02d}00Z"} for d in range(1, 11) for h in range(5)]
+        state["acme-dpa"]["open_alerts"] = many
+        check.save_state(self.paths.state, state)
+        self.calls.clear()
+        self.assertEqual(self.run_cli("file", "--out", str(self.out)), 1)
+        self.assertEqual(len(self.created()), file_alerts.MAX_NEW_PER_RUN)
+        self.assertEqual(len(json.loads(self.out.read_text())["failed"]), len(many) - file_alerts.MAX_NEW_PER_RUN)
+
+    def test_a_watch_health_alert_gets_its_own_title_and_label(self) -> None:
+        state = self.state()
+        alert = state["acme-dpa"]["open_alerts"][0]
+        state["acme-dpa"]["open_alerts"] = [{**alert, "from_hash": None, "to_hash": None, "severity": "administrative"}]
+        check.save_state(self.paths.state, state)
+        self.run_cli("file", "--out", str(self.out))
+        (made,) = self.created()
+        self.assertEqual(made["title"], "[watch-health] Acme — DPA cannot be read: not being monitored")
+        self.assertEqual(made["labels"], ["amendment-alert", "watch-health"])
+        self.assertNotIn("diff.md", made["body"])
+
+
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 
@@ -795,6 +948,79 @@ class TripwireTests(unittest.TestCase):
             self.assertEqual(checkout["with"]["ref"], "${{ needs.hold.outputs.sha }}")
         self.assertEqual(jobs["deliver"]["needs"], ["hold", "build"])
         self.assertEqual(jobs["deploy"]["needs"], "build")
+
+    def test_alert_issues_are_filed_by_a_held_job_and_announced_without_repository_code(self) -> None:
+        spec = self.workflow("file-alerts.yml")
+        jobs = spec["jobs"]
+        self.assertEqual(spec["permissions"], {})
+        self.assertEqual(jobs["hold"]["uses"], "./.github/workflows/hold.yml")
+        self.assertEqual(jobs["file"]["needs"], "hold")
+        self.assertEqual(jobs["file"]["permissions"], {"contents": "write", "issues": "write"})
+        steps = jobs["file"]["steps"]
+        self.assertIn("actions/checkout", steps[0]["uses"])
+        self.assertEqual(steps[0]["with"]["ref"], "${{ needs.hold.outputs.sha }}")
+        text = json.dumps(steps)
+        self.assertNotIn("secrets.", text)  # the workflow token only: notification secrets stay in send-notice
+        self.assertNotIn('"cache"', text)
+        self.assertIn("pip install --require-hashes -r requirements-yaml-lock.txt", text)
+        # The retry resets to a newer commit: the script that runs is the copy taken from the vouched one.
+        run = next(s for s in steps if s.get("id") == "file")["run"]
+        self.assertLess(run.index('cp -r scripts "$RUNNER_TEMP/vouched"'), run.index("git reset -q --hard"))
+        self.assertNotIn("python scripts/", run)
+        for job in ("notify", "alarm"):
+            self.assertEqual(jobs[job]["uses"], "./.github/workflows/send-notice.yml")
+            self.assertEqual(jobs[job]["secrets"], "inherit")
+        # The Docket is rebuilt once the links exist (a push with the workflow token starts no workflow).
+        dashboard = (WORKFLOWS / "dashboard.yml").read_text(encoding="utf-8")
+        self.assertIn("workflows: [daily-check, file-alerts]", dashboard)
+        # The agent is no longer told to call the issues API, which its sandbox cannot reach.
+        skill = (ROOT / ".claude" / "skills" / "terms-drift-monitor-run" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertNotIn("WITHOUT an Authorization header", skill)
+        self.assertIn("Do not file a GitHub issue", skill)
+
+    @unittest.skipUnless(shutil.which("node"), "needs node to run the hold's script")
+    def test_an_open_alert_issue_does_not_hold_but_a_disguised_security_issue_does(self) -> None:
+        # file-alerts.yml opens alert issues as github-actions[bot], the identity the hold knows
+        # tripwire issues by. The script is run here against a fake GitHub (tests/hold_harness.js).
+        bot = {"login": "github-actions[bot]"}
+        alert = "[material] Acme — DPA changed — act by 2026-12-02"
+        security = "SECURITY: monitor commit modified paths outside its lane"
+
+        def issue(title: str, state: str = "open", **extra: Any) -> dict[str, Any]:
+            return {"number": 7, "state": state, "user": bot, "title": title, "labels": [], "events": [], **extra}
+
+        def renamed(old: str, new: str) -> dict[str, Any]:
+            return {"event": "renamed", "rename": {"from": old, "to": new}, "created_at": "2026-12-01T00:00:00Z"}
+
+        cases: list[tuple[str, dict[str, Any], str, bool]] = [
+            ("an open alert", issue(alert), "", False),
+            ("a watch-health alert", issue("[watch-health] Acme — DPA cannot be read: not being monitored"), "", False),
+            ("an alert a person retitled", issue("Jo has this", events=[renamed(alert, "Jo has this")]), "", False),
+            ("an alert the machine account closed", issue(alert, "closed", closed_by={"login": "m"}), "m", False),
+            ("a tripwire issue", issue(security, labels=[{"name": "security"}]), "", True),
+            ("a tripwire issue retitled as an alert", issue(alert, events=[renamed(security, alert)]), "", True),
+            ("an issue whose history cannot be read", issue(alert, eventsError=True), "", True),
+            (
+                "a retitled tripwire issue the machine account closed",
+                issue(alert, "closed", events=[renamed(security, alert)], closed_by={"login": "m"}),
+                "m",
+                True,
+            ),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "hold.js"
+            script.write_text(self.hold_script(), encoding="utf-8")
+            for name, item, actors, held in cases:
+                with self.subTest(name):
+                    scenario = Path(tmp) / "scenario.json"
+                    scenario.write_text(json.dumps({"issues": [item], "actors": actors}), encoding="utf-8")
+                    done = subprocess.run(
+                        ["node", str(ROOT / "tests" / "hold_harness.js"), str(script), str(scenario)],
+                        capture_output=True,
+                        text=True,
+                        check=True,
+                    )
+                    self.assertEqual(bool(json.loads(done.stdout)["failed"]), held, done.stdout)
 
     def test_the_tripwire_fails_closed_when_a_push_is_too_large_to_read(self) -> None:
         guard = self.workflow("protected-paths-guard.yml")["jobs"]["guard"]["steps"][0]["with"]["script"]

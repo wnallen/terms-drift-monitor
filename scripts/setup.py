@@ -24,8 +24,8 @@ the existing resources in place instead of creating duplicates. Commit that file
 Required environment:
   ANTHROPIC_API_KEY   (or an `ant auth login` profile)
   GITHUB_PAT          fine-grained PAT for this repository:
-                      Contents: Read and write, Issues: Read and write
-                      issued from a machine account, not your own (no Workflows,
+                      Contents: Read and write, and nothing else
+                      issued from a machine account, not your own (no Issues, no Workflows,
                       no Pull requests, no Administration). The account must be a
                       member of the organization that owns the repository, the
                       token must name that organization as resource owner, and an
@@ -203,7 +203,7 @@ def main() -> None:
     if not pat:
         sys.exit(
             "GITHUB_PAT is required (fine-grained PAT for this repo: "
-            "Contents read/write + Issues read/write). It is stored server-side "
+            "Contents read/write only). It is stored server-side "
             "on the deployment and never echoed back."
         )
 

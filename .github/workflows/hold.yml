@@ -1,6 +1,7 @@
 # The hold: decides whether the repository's own scripts may run with a token,
-# secrets or a drive identity. Called by daily-check.yml (before `publish`) and
-# dashboard.yml (before `build`), so both stop at the same gate.
+# secrets or a drive identity. Called by daily-check.yml (before `publish`),
+# dashboard.yml (before `build`) and file-alerts.yml (before `file`), so all
+# three stop at the same gate.
 #
 # The reviewing agent's token can push to scripts/ on the default branch. The
 # tripwire (protected-paths-guard.yml) reports such a push, but it is itself
@@ -84,25 +85,50 @@ jobs:
             }
 
             // 1. A tripwire issue is recognised by who CREATED it: the workflow's own identity, which
-            // nobody can edit afterwards. Its title and labels are only a second way in — the
-            // reviewing agent has Issues write and could retitle or unlabel an issue to hide it.
+            // nobody can edit afterwards. Its title and labels are only a second way in — a token
+            // with Issues write could retitle or unlabel an issue to hide it.
+            // file-alerts.yml opens the reviewed alerts with the same identity, and those must not
+            // hold anything. The two are told apart by the title the issue was CREATED with: a
+            // later retitle is recorded in the issue's events, which nobody can remove, so a
+            // SECURITY issue renamed to look like an alert is still a SECURITY issue. An issue
+            // whose events cannot be read counts as one.
             const BOT = 'github-actions[bot]';
-            const mine = i => !i.pull_request && (
-              i.user?.login === BOT
-              || ((i.title || '').startsWith('SECURITY:') && (i.labels || []).some(l => (l.name || l) === 'security'))
-            );
-            const open = (await github.paginate(github.rest.issues.listForRepo, {
+            const ALERT_TITLE = /^\[(?:material|substantive|administrative|cosmetic|watch-health)\] /;
+            const createdAsAlert = async i => {
+              try {
+                const events = await github.paginate(github.rest.issues.listEvents, {
+                  owner, repo, issue_number: i.number, per_page: 100,
+                });
+                const renames = events.filter(e => e.event === 'renamed' && typeof e.rename?.from === 'string')
+                  .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+                return ALERT_TITLE.test(renames.length ? renames[0].rename.from : (i.title || ''));
+              } catch (e) {
+                core.warning(`The history of issue #${i.number} could not be read (${e.status || e.message}); treating it as a SECURITY issue.`);
+                return false;
+              }
+            };
+            const mine = async i => {
+              if (i.pull_request) return false;
+              if ((i.title || '').startsWith('SECURITY:') && (i.labels || []).some(l => (l.name || l) === 'security')) return true;
+              return i.user?.login === BOT && !(await createdAsAlert(i));
+            };
+            const pick = async issues => {
+              const out = [];
+              for (const i of issues) if (await mine(i)) out.push(i);
+              return out;
+            };
+            const open = await pick(await github.paginate(github.rest.issues.listForRepo, {
               owner, repo, state: 'open', per_page: 100,
-            })).filter(mine);
+            }));
             if (open.length) {
               core.setFailed(`On hold: SECURITY issue #${open[0].number} is open. Review the push it names, then close it.`);
               return;
             }
             // An issue the monitor's own account closed has not been reviewed by a person.
             const since = new Date(Date.now() - 30 * 86400 * 1000).toISOString();
-            const closed = (await github.paginate(github.rest.issues.listForRepo, {
+            const closed = await pick(await github.paginate(github.rest.issues.listForRepo, {
               owner, repo, state: 'closed', since, per_page: 100, sort: 'updated',
-            })).filter(mine);
+            }));
             for (const i of closed) {
               const { data } = await github.rest.issues.get({ owner, repo, issue_number: i.number });
               if (ACTORS.includes((data.closed_by?.login || '').toLowerCase())) {

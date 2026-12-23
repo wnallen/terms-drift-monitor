@@ -6,8 +6,9 @@
 # needs to be reachable from a session that has a model in it — and adding a
 # watch never requires re-running setup.py.
 #
-# - github.com / api.github.com cover git push and issue filing (routed through
-#   Anthropic's git proxy, which injects the PAT at egress).
+# - github.com / api.github.com cover git clone and push (routed through
+#   Anthropic's git proxy, which injects the PAT at egress). The token is not
+#   applied to REST calls: issues are filed by .github/workflows/file-alerts.yml.
 # - allow_package_managers permits `pip install pyyaml` for scripts/check.py.
 #
 # If a manual run shows git push failing under limited networking, see

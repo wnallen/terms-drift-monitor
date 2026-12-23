@@ -1,0 +1,120 @@
+# Files the GitHub issue for each alert the reviewing agent recorded, and sends
+# the classified alert to Slack / email.
+#
+# The agent does not file the issue itself: its repository token is applied to
+# git clone and push, and a call to the issues API from its sandbox is refused.
+# It commits alerts/<id>/<run>/analysis.md and records the alert in
+# register/watch-state.json; that push starts this workflow, which files one
+# issue per open alert that has none (scripts/file_alerts.py), writes the
+# issue's address back into the state file, and sends the notice. It also moves
+# alerts whose issue a person has closed out of the open list.
+#
+# Triggers: a push that changes the state file (the agent's), the daily check
+# finishing (a backstop: an alert whose issue could not be filed is retried the
+# next morning, and closed issues are cleared daily), or by hand.
+#
+# `file` runs a repository script with a write token, so it runs only after
+# `hold` (hold.yml) has vouched for one exact commit, like the daily publish
+# job. The script is copied aside before anything newer is fetched, so a retry
+# never runs code the hold did not vouch for. The notice goes out through
+# send-notice.yml, which runs no repository code; an issue opened with the
+# workflow token starts no other workflow, so notify-on-alert.yml does not fire
+# for these. An alert is announced by the run that links its issue: normally
+# once, twice only if an earlier run filed the issue and then failed.
+#
+# These issues are opened by the same identity as the tripwire's SECURITY
+# issues. hold.yml tells them apart by the title each was created with, so an
+# open alert does not put the monitor on hold.
+name: file-alerts
+on:
+  push:
+    paths:
+      - "register/watch-state.json"
+  workflow_run:
+    workflows: [daily-check]
+    types: [completed]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: file-alerts
+  cancel-in-progress: false
+
+jobs:
+  hold:
+    if: github.event_name != 'push' || github.ref_name == github.event.repository.default_branch
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+    uses: ./.github/workflows/hold.yml
+
+  file:
+    needs: hold
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      issues: write
+    outputs:
+      subject: ${{ steps.file.outputs.subject }}
+      body: ${{ steps.file.outputs.body }}
+    steps:
+      # Exactly the commit the hold vouched for, never "whatever the branch is now".
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.hold.outputs.sha }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      # This job holds a write token: install only hash-verified packages, with no shared cache.
+      - run: pip install --require-hashes -r requirements-yaml-lock.txt
+      - name: File an issue for each alert that has none
+        id: file
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          branch="$DEFAULT_BRANCH"
+          # The vouched scripts, set aside: the retry below resets the tree to a newer commit.
+          cp -r scripts "$RUNNER_TEMP/vouched"
+          file_rc=0
+          python "$RUNNER_TEMP/vouched/file_alerts.py" --root . file --out "$RUNNER_TEMP/filed.json" | tee -a "$GITHUB_STEP_SUMMARY" || file_rc=$?
+          for attempt in 1 2 3; do
+            python "$RUNNER_TEMP/vouched/file_alerts.py" --root . apply --from "$RUNNER_TEMP/filed.json"
+            # Closed issues clear their alerts here: the agent's sandbox cannot list issues.
+            python "$RUNNER_TEMP/vouched/check.py" --root . prune > /dev/null || true
+            git add -- register/watch-state.json
+            if git diff --cached --quiet; then break; fi
+            git -c user.name="terms-drift-monitor[bot]" -c user.email="terms-drift-monitor@users.noreply.github.com" \
+              commit -q -m "monitor: link alerts to their issues, clear closed ones"
+            if git push -q origin "HEAD:${branch}"; then break; fi
+            if [ "$attempt" = 3 ]; then echo "::error::could not push the issue links after 3 attempts; the next run reuses the issues already filed"; exit 1; fi
+            # The agent or the daily check pushed in between. Linking is idempotent: start again from their commit.
+            git fetch -q origin "$branch" && git reset -q --hard "origin/${branch}"
+          done
+          exit "$file_rc"
+
+  # Runs even if the job above failed after filing: an issue that exists must be announced.
+  notify:
+    needs: file
+    if: ${{ always() && needs.file.outputs.subject != '' }}
+    uses: ./.github/workflows/send-notice.yml
+    with:
+      subject: ${{ needs.file.outputs.subject }}
+      body: ${{ needs.file.outputs.body }}
+    secrets: inherit
+
+  alarm:
+    needs: [hold, file]
+    if: failure()
+    uses: ./.github/workflows/send-notice.yml
+    with:
+      subject: >-
+        ${{ needs.hold.result == 'success' && 'Terms Drift Monitor: a reviewed alert could NOT be filed as an issue' || 'Terms Drift Monitor: filing of alert issues is ON HOLD' }}
+      body: |
+        ${{ needs.hold.result == 'success' && 'The reviewing agent recorded an alert, but its GitHub issue could not be filed or linked. The analysis is committed under alerts/ and shows on the Docket.' || 'Alert issues are not being filed: the run log says "On hold", with what to review and how to release it. Any alert the reviewing agent has recorded stays committed under alerts/ and shows on the Docket, but has no issue and has not been announced.' }}
+        It is retried after the next daily check. Run log: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    secrets: inherit

@@ -16,12 +16,13 @@
 # identity provider accepts that token only for this repository's default branch. The
 # `build` job above it stays without secrets. See docs/setup-checklist.md, step 5.
 #
-# Triggers: the daily check finishing (its own commits do not fire `push`), any push
-# that changes what the page shows (the reviewing agent, a merged form), or by hand.
+# Triggers: the daily check or the issue filing finishing (their own commits do not fire
+# `push`), any push that changes what the page shows (the reviewing agent, a merged form),
+# or by hand.
 name: dashboard
 on:
   workflow_run:
-    workflows: [daily-check]
+    workflows: [daily-check, file-alerts]
     types: [completed]
   push:
     paths:
