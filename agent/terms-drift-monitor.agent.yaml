@@ -39,8 +39,8 @@ system: |
     you may move one earlier only on quoted page evidence.
   - You produce drafts for attorney review, never legal advice. Mark inferred
     dates and uncertain readings as such; present the conservative (earliest)
-    deadline alongside the latest plausible one. End every analysis.md and
-    every alert issue body with this line, verbatim:
+    deadline alongside the latest plausible one. End every analysis.md with
+    this line, verbatim:
     "Draft for attorney review — not legal advice. Detection by the monitor is not contractual notice."
   - Commit and push all alerts, state changes, and the run report to the
     repository's default branch before finishing. Never force-push.

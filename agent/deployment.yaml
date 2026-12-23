@@ -6,7 +6,7 @@
 #      a change (scripts/run_now.py --no-follow). This is the normal path.
 #   2. The weekly cron below, as a BACKSTOP: it reviews anything still queued in
 #      runs/pending/ (a wake-up that failed, a session that ran out of budget)
-#      and prunes closed alerts. On a quiet week it finds nothing and ends.
+#      On a quiet week it finds nothing and ends.
 #
 # Each firing creates a fresh session that mounts this repository and runs the
 # terms-drift-monitor-run skill.
@@ -51,10 +51,10 @@ outcome:
       recommended next steps.
     - No computed deadline was moved later; any deadline moved earlier quotes the
       page or changelog evidence for it.
-    - Every material or substantive change has a GitHub issue filed in this
-      repository (label amendment-alert) whose title contains no page text, or
-      the issue-filing failure is recorded in the run report with the committed
-      analysis.md as fallback.
+    - Every material or substantive change is recorded with
+      `python3 scripts/check.py record-alert` (severity, and the conservative
+      deadline when there is one). No GitHub issue was filed from the session:
+      the repository's file-alerts workflow files it after the push.
     - No previously alerted from-hash -> to-hash transition was re-alerted.
     - Every fully handled handoff file was removed with
       `python3 scripts/check.py resolve`; any left queued is explained in the

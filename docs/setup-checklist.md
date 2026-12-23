@@ -64,8 +64,8 @@ reasoning.
       give it **Write** access to this repository. Not Maintain, not Admin.
 - [ ] Signed in as that account, create a fine-grained personal access token with the
       organization as **Resource owner**, scoped to **this repository only**, with
-      **Contents: Read and write** and **Issues: Read and write** — and nothing else (no
-      Workflows, Pull requests or Administration).
+      **Contents: Read and write** — and nothing else (no Issues, Workflows, Pull
+      requests or Administration).
 - [ ] As yourself, **approve that token**: *organization → Settings → Personal access
       tokens → Pending requests*. Organizations require this by default, and until it is
       approved the token cannot reach the repository. (Tokens created by an organization

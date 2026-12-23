@@ -41,8 +41,8 @@ produce must be committed and pushed before the session ends.
 6. **No false confidence.** If a date is inferred or a clause reading is uncertain,
    say so explicitly in the analysis and in the alert.
 7. **Everything you conclude is a draft for attorney review** — write alerts as inputs
-   to a lawyer's decision, not as legal conclusions, and end every `analysis.md` and
-   alert issue with the disclaimer line given in Phase 5.
+   to a lawyer's decision, not as legal conclusions, and end every `analysis.md`
+   with the disclaimer line given in Phase 5.
 8. **Push before finishing.** A session that did work but did not push has failed.
 
 ## Phase 0 — Read what was queued
@@ -50,17 +50,18 @@ produce must be committed and pushed before the session ends.
 1. `pip install pyyaml` if `python3 -c "import yaml"` fails.
 2. Run:
 
-   `python3 scripts/check.py pending`
+   `python3 scripts/check.py pending --no-prune`
 
-   It prunes alerts whose GitHub issue is closed, then prints the **work list** as
-   JSON on stdout (one-line summary on stderr).
+   It prints the **work list** as JSON on stdout (one-line summary on stderr).
+   (Alerts whose GitHub issue is closed are cleared by the repository's own
+   workflows; this session cannot reach the issues API, hence `--no-prune`.)
 
    | Key | Meaning |
    |---|---|
    | `run_ts` | **This review session's** stamp (`YYYY-MM-DDTHHMMZ`). Use it only for the run report name. |
    | `pending_files` | The handoff files under `runs/pending/` this list was built from |
    | `watches` | One entry per queued item (schema below), oldest first |
-   | `pruned_alerts`, `unprunable_alerts`, `prune_error` | Alert pruning results — report them |
+   | `pruned_alerts`, `unprunable_alerts`, `prune_error` | Empty with `--no-prune` — nothing to report |
    | `notice_log_errors` | Problems in `register/notice-log.yaml`. If non-empty, the entries named were NOT used for the clocks: say so in every alert and in the run report |
    | `summary` | `pending_files`, `changes`, `watch_health` |
 
@@ -220,28 +221,21 @@ For every change of severity `material` or `substantive` (and `watch_health` eve
      6. If accepting: record the acceptance decision and close the issue.
    - **Last line, verbatim, always:**
      `_Draft for attorney review — not legal advice. Detection by the monitor is not contractual notice._`
-3. **File a GitHub issue** in this repository via the REST API from `bash` — call
-   `https://api.github.com/repos/<owner>/<repo>/issues` for the mounted repository
-   WITHOUT an Authorization header; the platform's git proxy injects credentials for
-   the attached repository. `<owner>/<repo>` is `repo` in the work list.
-   - Title: `[<severity>] <counterparty> — <document.title> changed — act by <conservative deadline>`
-     (omit the deadline clause when there is none). The title is forwarded to Slack
-     and email as the alert, so build it only from register fields, the severity and
-     the deadline — never from page text.
-   - Body: the analysis.md content, with relative links to the diff and snapshots,
-     ending with the same disclaimer line.
-   - Labels: `amendment-alert`, plus the severity.
-   - If issue creation fails, record the failure in the run report — the committed
-     `analysis.md` is the fallback alert; never let an API failure drop an alert.
+3. **Do not file a GitHub issue.** This session's repository token works for git
+   clone and push only; calls to the issues API are refused. The repository's
+   `file-alerts` workflow files the issue once your push lands: it builds the title
+   from the register, the severity and the deadline you record in the next step,
+   uses the committed `analysis.md` as the body, and sends the alert to Slack /
+   email. So the analysis must stand on its own, and what you pass to
+   `record-alert` must be right.
 4. Record the alert with the script — never edit `watch-state.json` by hand:
 
-   `python3 scripts/check.py record-alert <watch-id> --run-ts <detected_run_ts> --severity <severity> [--issue-url <html_url>] [--conservative-deadline <YYYY-MM-DD>]`
+   `python3 scripts/check.py record-alert <watch-id> --run-ts <detected_run_ts> --severity <severity> [--conservative-deadline <YYYY-MM-DD>]`
 
    It appends `{id: "<watch-id>/<RUN_TS>", from_hash, to_hash, severity, issue_url,
    conservative_deadline, raised_at}` to the watch's `open_alerts`, taking the
    hashes from the queued item (a `watch_health` item has none and must be
-   `administrative`). `--issue-url` is the issue's `html_url` exactly as the API
-   returned it; omit it if issue creation failed. `--conservative-deadline` is the
+   `administrative`). Leave `issue_url` empty: the workflow fills it in. `--conservative-deadline` is the
    earliest `conservative_deadline` in the item's `clocks`; omit it when there is
    none. A non-zero exit means nothing was recorded: an already-alerted transition
    is the deduplication in step 1, anything else goes in the run report. Run it
@@ -261,10 +255,9 @@ classification.
    Leave a file queued if any of its items could not be completed, and say why in
    the run report — the next session picks it up.
 2. Write `runs/<run_ts>.md` (the session stamp from Phase 0): items reviewed, alerts
-   raised (with issue links), alerts deduplicated, changes classified as
+   raised (with the path of each `analysis.md`), alerts deduplicated, changes classified as
    administrative/cosmetic with reasons, pipeline re-baselines, reversions,
-   redirects, watch-health events, `pruned_alerts`, `unprunable_alerts`, any
-   `prune_error`, handoffs resolved and handoffs left queued. Copy it to
+   redirects, watch-health events, handoffs resolved and handoffs left queued. Copy it to
    `/mnt/session/outputs/run-report.md` as well.
 3. Commit everything as the monitor identity — always
    `git -c user.name="terms-drift-monitor[bot]" -c user.email="terms-drift-monitor@users.noreply.github.com" commit ...`
