@@ -809,7 +809,7 @@
           diffing && st.mode !== "clean" ? only : null,
           diffing && st.mode !== "clean" && marks.length ? h("span.row", btn("↑", () => jump(-1)), btn("↓", () => jump(1)), counter) : null,
           copyText ? btn("Copy", () => copy(copyText.trim(), diffing && st.mode !== "clean" ? "Redline copied as [-removed-] {+added+}" : "Text copied")) : null),
-        secs.childNodes.length ? secs : null,
+        secs.childNodes.length ? secs : "",
         paper);
     };
     draw();
@@ -1054,7 +1054,7 @@
       if (!x || n == null) return;
       const d = dstr(n + x.r.window_days);
       calcOut.replaceChildren(h("b", fmt(d, { wk: true })), `${inDays(left(d))} · ${x.r.clause || "no clause recorded"} · ${x.r.window_days} calendar days from ${fmt(dIn.value)}.`, h("div.muted", { css: "margin-top:4px" }, "Trigger date plus the window in calendar days. Contracts differ (business days, day after receipt): check the counting convention."),
-        x.r.runs_from === "notice" && noticeUrl(x.w) ? h("div.row", { css: "margin-top:8px" }, link("Log this as a vendor notice ↗", formUrl("log-notice.yml", { title: `[Notice] ${name(x.w)}`, watch: x.w.id, received: dIn.value }))) : null);
+        x.r.runs_from === "notice" && noticeUrl(x.w) ? h("div.row", { css: "margin-top:8px" }, link("Log this as a vendor notice ↗", formUrl("log-notice.yml", { title: `[Notice] ${name(x.w)}`, watch: x.w.id, received: dIn.value }))) : "");
     };
     if (rights.length) calc();
     // 4. gaps
