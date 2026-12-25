@@ -41,3 +41,25 @@ jobs:
       - name: Mypy
         if: matrix.python-version == '3.13'
         run: mypy scripts tests
+
+  # The production jobs install these files with --require-hashes, and Dependabot
+  # edits their pins line by line instead of re-resolving them. A bump that adds
+  # or moves a transitive dependency would otherwise pass the job above and fail
+  # the daily check at install time.
+  locks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install each hash-locked file in a clean environment
+        run: |
+          for lock in requirements-*lock.txt; do
+            echo "::group::$lock"
+            python -m venv "$RUNNER_TEMP/venv-$lock"
+            "$RUNNER_TEMP/venv-$lock/bin/pip" install --require-hashes -r "$lock"
+            "$RUNNER_TEMP/venv-$lock/bin/pip" check
+            echo "::endgroup::"
+          done
