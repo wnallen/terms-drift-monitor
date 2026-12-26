@@ -1709,3 +1709,120 @@ class IntakeTests(DailyTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+LIVE_ENV = {"GITHUB_SERVER_URL": "https://github.com", "GITHUB_REPOSITORY": "o/r", "GITHUB_REF_NAME": "main"}
+
+
+class TestRepoLessonsTests(DailyTestCase):
+    """What the first live repository showed up: each of these went wrong there once."""
+
+    def rebaselined(self) -> dict[str, Any]:
+        """Baseline by curl, then the same watch read by the browser: a pipeline change, handed off."""
+        self.fetch.pages[URL] = PAGE_V1
+        self.at("2026-11-01T08:23:00Z", "2026-11-01T0823Z", handoff=True)
+        self.write_register(register(rich_watch(doc_extra=", fetch: rendered")))
+
+        def fake(_paths: check.Paths, url: str, raw_path: Path) -> check.Fetched:
+            raw_path.write_bytes(PAGE_V2)
+            return check.Fetched(True, effective_url=url, charset="utf-8", renderer="playwright==1.65.2")
+
+        with mock.patch.object(check, "render_fetch", fake):
+            return self.at("2026-11-02T08:23:00Z", "2026-11-02T0823Z", handoff=True)
+
+    def test_a_pipeline_change_is_not_announced_as_a_change(self) -> None:
+        pending = json.loads((self.root / self.rebaselined()["handoff"]).read_text())
+        self.assertEqual(pending["watches"][0]["status"], "pipeline_changed")
+        with mock.patch.dict(os.environ, LIVE_ENV):
+            subject, lines = notify.build_detected(self.root, pending)
+        text = "\n".join(lines)
+        self.assertEqual(subject, "Terms Drift Monitor: 1 document re-read after a change to the monitor")
+        self.assertIn("RE-READ, PROBABLY NOT A CHANGE — Acme: DPA", text)
+        self.assertIn("(pipeline, renderer)", text)
+        self.assertIn("https://github.com/o/r/blob/main/alerts/acme-dpa/2026-11-02T0823Z/diff.md", text)
+        self.assertNotIn("CHANGE DETECTED", text)
+        self.assertNotIn("act by", text)  # no deadline is put in front of anyone for a re-read
+
+    def test_a_real_change_does_not_promise_an_issue_that_may_never_come(self) -> None:
+        pending = json.loads((self.root / self.three_days()["handoff"]).read_text())
+        subject, lines = notify.build_detected(self.root, pending)
+        self.assertEqual(subject, "Terms Drift Monitor: 1 change detected")
+        self.assertIn("If it does not, nothing more is sent", "\n".join(lines))
+
+    def test_coverage_notes_are_printed_at_the_baseline(self) -> None:
+        self.write_register(register(rich_watch(doc_extra=", min_chars: 20").replace("title: DPA", "title: Elsewhere")))
+        self.fetch.pages[URL] = PAGE_V1
+        self.clock.append("2026-11-01T08:23:00Z")
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            rc = check.main(["--root", str(self.root), "run", "--run-ts", "2026-11-01T0823Z", "--no-prune"])
+        self.assertEqual(rc, 0)
+        self.assertIn("1 baseline", err.getvalue())
+        self.assertIn("note: acme-dpa — document.title not found in fetched text", err.getvalue())
+
+    def test_a_page_of_download_links_is_called_an_index(self) -> None:
+        links = b"".join(b'<p><a href="/files/DPA-%d.DOCX">Download</a></p>' % i for i in range(6))
+        self.write_register(register(rich_watch(doc_extra=", min_chars: 20")))
+        self.fetch.pages[URL] = PAGE_V1.replace(b"</main>", links + b"</main>")
+        w = self.at("2026-11-01T08:23:00Z", "2026-11-01T0823Z")["watches"][0]
+        (note,) = w["notes"]
+        self.assertIn("6 links to downloadable files", note)
+        self.assertTrue(any(p.fullmatch(note) for p in check.NOTE_RES), note)
+        self.assertEqual(json.loads((self.root / w["meta"]).read_text())["download_links"], 6)
+        # A long document with a couple of linked annexes is not an index.
+        self.assertFalse(check.downloads_are_notable(20, 310_000))
+        self.assertFalse(check.downloads_are_notable(0, 100))
+        self.assertFalse(check.downloads_are_notable(None, 100))
+
+    def file_with(self, analysis: str) -> str:
+        t = FileAlertsTests("test_files_one_issue_and_links_it")
+        t.setUp()
+        self.addCleanup(t.doCleanups)
+        (t.root / "alerts" / "acme-dpa" / "2026-11-03T0823Z" / "analysis.md").write_text(analysis, encoding="utf-8")
+        self.assertEqual(t.run_cli("file", "--out", str(t.out)), 0)
+        (made,) = t.created()
+        return str(made["body"])
+
+    def test_repository_links_in_the_analysis_work_from_the_issue(self) -> None:
+        body = self.file_with(
+            "See the [diff](alerts/acme-dpa/2026-11-03T0823Z/diff.md), the "
+            "[snapshot](./snapshots/acme-dpa/2026-11-03T0823Z.md), [up](alerts/../../etc/passwd), "
+            "[site](https://acme.example/dpa) and [scripts](scripts/check.py).\n"
+        )
+        base = "https://github.com/O/R/blob/main"
+        self.assertIn(f"[diff]({base}/alerts/acme-dpa/2026-11-03T0823Z/diff.md)", body)
+        self.assertIn(f"[snapshot]({base}/snapshots/acme-dpa/2026-11-03T0823Z.md)", body)
+        self.assertIn("[up](alerts/../../etc/passwd)", body)  # left as written
+        self.assertIn("[site](https://acme.example/dpa)", body)
+        self.assertIn("[scripts](scripts/check.py)", body)  # only the monitor's records are linked
+
+    def test_the_disclaimer_is_not_added_twice(self) -> None:
+        plain = file_alerts.DISCLAIMER.strip("_")
+        for last in (plain, file_alerts.DISCLAIMER, f'"{plain}"', f"**{plain}**"):
+            body = self.file_with(f"## What changed\n\nA clause.\n\n{last}\n")
+            self.assertEqual(body.count(plain), 1, last)
+        self.assertTrue(self.file_with("## What changed\n\nA clause.\n").endswith(file_alerts.DISCLAIMER))
+
+    def test_agent_and_skill_give_the_same_last_line(self) -> None:
+        for rel in ("agent/terms-drift-monitor.agent.yaml", ".claude/skills/terms-drift-monitor-run/SKILL.md"):
+            self.assertIn(file_alerts.DISCLAIMER, (ROOT / rel).read_text(encoding="utf-8"), rel)
+
+    def test_a_stale_deployed_agent_is_reported(self) -> None:
+        for rel in registerlib.AGENT_FILES:
+            (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / rel, self.root / rel)
+        config = self.root / "config" / "anthropic.json"
+        self.assertIsNone(registerlib.agent_drift(self.root))  # nothing provisioned: nothing to say
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text(json.dumps({"agent_id": "agent_x"}))
+        self.assertIn("does not record", str(registerlib.agent_drift(self.root)))
+        config.write_text(json.dumps({registerlib.DIGEST_KEY: registerlib.agent_config_digest(self.root)}))
+        self.assertIsNone(registerlib.agent_drift(self.root))
+        agent = self.root / registerlib.AGENT_FILES[0]
+        agent.write_text(agent.read_text(encoding="utf-8") + "\n# a comment changes nothing\n", encoding="utf-8")
+        self.assertIsNone(registerlib.agent_drift(self.root))
+        agent.write_text(agent.read_text(encoding="utf-8").replace("effort: high", "effort: low"), encoding="utf-8")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}):
+            self.assertIn("have changed since", str(registerlib.warn_agent_drift(self.root)))
+        self.assertTrue(err.getvalue().startswith("::warning::The files under agent/ have changed"))

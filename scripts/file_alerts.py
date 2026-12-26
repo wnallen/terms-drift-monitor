@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import secrets
 import sys
 import urllib.error
@@ -161,6 +162,27 @@ def read_analysis(root: Path, c: dict[str, Any]) -> str | None:
         return None
 
 
+# A link in the analysis to a file of this repository, written from the repository root, as the
+# agent's working directory has it. In an issue such a link resolves under /issues/ and leads nowhere.
+_REPO_LINK_RE = re.compile(r"\]\((?:\./|/)?((?:alerts|snapshots|runs|register)/[A-Za-z0-9._/-]+)\)")
+
+
+def absolute_links(text: str, repo_url: str, branch: str) -> str:
+    """Point the analysis's repository-relative links at the files on the default branch."""
+
+    def swap(m: re.Match[str]) -> str:
+        path = m.group(1)
+        return m.group(0) if ".." in path.split("/") else f"]({repo_url}/blob/{branch}/{path})"
+
+    return _REPO_LINK_RE.sub(swap, text)
+
+
+def has_disclaimer(body: str) -> bool:
+    """Does the body already end with the disclaimer, however the agent dressed it (italics, bold, quotes)?"""
+    last = body.rstrip().rsplit("\n", 1)[-1].strip().strip("_*\"'`> ").strip()
+    return last == DISCLAIMER.strip("_")
+
+
 def issue_body(root: Path, c: dict[str, Any], repo_url: str, branch: str) -> str:
     base = f"{repo_url}/blob/{branch}/alerts/{c['watch']}/{c['run_ts']}"
     analysis = read_analysis(root, c)
@@ -173,11 +195,12 @@ def issue_body(root: Path, c: dict[str, Any], repo_url: str, branch: str) -> str
     if analysis is None:
         lines.append("No analysis file was committed for this alert. See the run reports under `runs/`.")
     elif len(analysis) > BODY_MAX_CHARS:
-        lines.append(analysis[:BODY_MAX_CHARS].rstrip() + "\n\n_(cut here: the committed analysis has the rest)_")
+        cut = absolute_links(analysis[:BODY_MAX_CHARS], repo_url, branch).rstrip()
+        lines.append(cut + "\n\n_(cut here: the committed analysis has the rest)_")
     else:
-        lines.append(analysis.rstrip())
+        lines.append(absolute_links(analysis, repo_url, branch).rstrip())
     body = "\n".join(lines)
-    return body if body.rstrip().endswith(DISCLAIMER) else body + "\n\n" + DISCLAIMER
+    return body if has_disclaimer(body) else body + "\n\n" + DISCLAIMER
 
 
 def existing_issues(slug: str) -> dict[str, str]:

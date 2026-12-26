@@ -33,6 +33,11 @@ jobs:
         run: python scripts/validate_register.py
       - name: Unit tests
         run: python -m unittest discover -v tests
+      # A warning, not a failure: the files under agent/ reach the platform only when
+      # scripts/setup.py runs, which happens after a change to them is merged.
+      - name: Deployed agent matches agent/
+        if: matrix.python-version == '3.13'
+        run: python scripts/setup.py --drift
       - name: Ruff (lint + format)
         if: matrix.python-version == '3.13'
         run: |

@@ -186,6 +186,22 @@ def dropped_text_hygiene(
     ]
 
 
+def index_page_hygiene(metas: list[tuple[str, dict[str, Any]]], versions: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """Warn when the current version is mostly links to files: the terms are in the downloads, not on the page."""
+    if not metas or not versions:
+        return []
+    links = metas[-1][1].get("download_links")
+    if not check.downloads_are_notable(links, int(versions[-1].get("words") or 0) * 6):
+        return []
+    return [
+        {
+            "level": "warn",
+            "msg": f"This page holds {links} links to downloadable files (PDF or Word) and little text of its own: "
+            "it looks like an index of documents. A change inside a file is not seen. Watch the file itself.",
+        }
+    ]
+
+
 def collect(root: Path, *, repo_url: str | None = None, demo: bool = False, embed: bool = False) -> dict[str, Any]:
     """Everything the page shows, as one JSON-serialisable object."""
     paths = check.Paths(root)
@@ -388,7 +404,11 @@ def collect(root: Path, *, repo_url: str | None = None, demo: bool = False, embe
                     for p in pending_items
                     if p.get("id") == wid and (p.get("from_hash"), p.get("to_hash")) not in open_keys
                 ],
-                "hygiene": [*hygiene(w, entry, today), *dropped_text_hygiene(metas, versions)],
+                "hygiene": [
+                    *hygiene(w, entry, today),
+                    *dropped_text_hygiene(metas, versions),
+                    *index_page_hygiene(metas, versions),
+                ],
             }
         )
 

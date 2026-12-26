@@ -14,6 +14,7 @@ repository variable MONITOR_ACTORS. It refuses to provision otherwise.
     python scripts/setup.py --harden             set MONITOR_ACTORS + the push ruleset, then report
                                                  (needs GITHUB_ADMIN_TOKEN as well)
     python scripts/setup.py --allow-unhardened   provision anyway (you accept the risk)
+    python scripts/setup.py --drift              has agent/ changed since the last run? (no token needed)
 
 Run once, and again only when the YAML under agent/ changes. Adding or changing
 watches does NOT need a re-run: the daily workflow does the fetching.
@@ -52,7 +53,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import harden
-from registerlib import ROOT
+from registerlib import DIGEST_KEY, ROOT, agent_config_digest, warn_agent_drift
 
 if TYPE_CHECKING:
     import anthropic
@@ -197,7 +198,17 @@ def main() -> None:
     ap.add_argument("--verify", action="store_true", help="report the GitHub-side hardening and exit")
     ap.add_argument("--harden", action="store_true", help="apply MONITOR_ACTORS and the push ruleset, then report")
     ap.add_argument("--allow-unhardened", action="store_true", help="provision even if the checks fail")
+    ap.add_argument(
+        "--drift",
+        action="store_true",
+        help="say whether agent/ has changed since the last provisioning, and exit (needs no token)",
+    )
     args = ap.parse_args()
+
+    if args.drift:
+        if not warn_agent_drift():
+            print("deployed agent matches agent/" if CONFIG_PATH.exists() else "no agent provisioned yet")
+        return
 
     pat = os.environ.get("GITHUB_PAT")
     if not pat:
@@ -221,6 +232,7 @@ def main() -> None:
     ids["environment_id"] = sync_environment(client, ids)
     ids["agent_id"], ids["agent_version"] = sync_agent(client, ids)
     ids["deployment_id"] = sync_deployment(client, ids, deployment_params(ids["agent_id"], ids["environment_id"], pat))
+    ids[DIGEST_KEY] = agent_config_digest()  # what was just published: `--drift` and run_now.py compare against it
     save_ids(ids)
 
     print(f"\nIDs written to {CONFIG_PATH.relative_to(ROOT)} — commit this file.")

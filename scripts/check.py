@@ -113,6 +113,10 @@ SHRINK_RATIO = 0.5
 # and so is not monitored. Past this much (and this share of the kept text) it is flagged.
 DROPPED_NOTE_MIN_CHARS = 300
 DROPPED_NOTE_RATIO = 0.05
+# A page with a link to a PDF or Word file for every this-many characters of text (or fewer) is an
+# index of documents. Measured: a vendor's download page ran at under 100 characters a link, a long
+# terms page with a few linked annexes at over 15,000.
+DOWNLOAD_NOTE_CHARS_PER_LINK = 1500
 CHANGE_STATUSES = ("changed", "pipeline_changed")
 PENDING_VERSION = 1
 ALERT_LABEL = "amendment-alert"
@@ -165,6 +169,9 @@ NOTE_RES = tuple(
         r"\d{1,9} characters of text inside the document region sit in elements the normalizer drops "
         r"\(aside, form, label, button, …\) and are NOT monitored — verify no terms are there, or narrow "
         r"document\.selector",
+        r"\d{1,9} links to downloadable files \(PDF or Word\) in \d{1,9} characters of text — this page looks like "
+        r"an index of documents, not the document: a change inside a file will NOT be seen\. Watch the file "
+        r"itself \(document\.format: pdf\) if the terms are in it",
     )
 )
 # Best-effort evidence of the page's own posting date, for the clock phase.
@@ -497,6 +504,16 @@ def run_normalizer(
     return None
 
 
+def downloads_are_notable(links: object, kept_chars: int) -> bool:
+    """Does the page link to so many downloadable files, for the text it holds, that it is an index of them?"""
+    return (
+        isinstance(links, int)
+        and not isinstance(links, bool)
+        and links >= 1
+        and links * DOWNLOAD_NOTE_CHARS_PER_LINK >= kept_chars
+    )
+
+
 def dropped_is_notable(dropped: object, kept_chars: int) -> bool:
     """Is the text the normalizer dropped inside the document region large enough to say so?"""
     return (
@@ -714,6 +731,15 @@ def process_watch(
             "document.selector"
         )
 
+    downloads = sidecar.get("download_links")
+    downloads = downloads if isinstance(downloads, int) and not isinstance(downloads, bool) else None
+    if downloads_are_notable(downloads, len(text)):
+        result["notes"].append(
+            f"{downloads} links to downloadable files (PDF or Word) in {len(text)} characters of text — this page "
+            "looks like an index of documents, not the document: a change inside a file will NOT be seen. Watch "
+            "the file itself (document.format: pdf) if the terms are in it"
+        )
+
     dated = page_last_updated(text)
     meta = {
         "url": doc.get("url"),
@@ -728,6 +754,7 @@ def process_watch(
         "pipeline": pipeline,
         "renderer": renderer,
         "dropped_region_chars": dropped,
+        "download_links": downloads,
         "page_last_updated": dated,
         "notes": "page_last_updated is a heuristic line match" if dated else None,
     }
@@ -969,6 +996,18 @@ def cmd_run(paths: Paths, args: argparse.Namespace) -> dict[str, Any]:
     out["worklist_path"] = str(work_dir / "worklist.json")
     Path(out["worklist_path"]).write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
     return out
+
+
+def coverage_report(results: list[dict[str, Any]]) -> list[str]:
+    """The checker's notes on every watch, for the run summary.
+
+    A note such as "document.title not found" or "text here is NOT monitored" is true from
+    the first baseline on, but the work list reaches a reviewer only when the document
+    changes. Printed on every run, the notes are in front of whoever opens the run, from
+    day one. Each is one of this file's own fixed sentences (NOTE_RES), never page text.
+    """
+    lines = [f"note: {r.get('id')} — {n}" for r in results for n in r.get("notes") or []]
+    return ["Coverage notes (true today, whether or not the document changed):", *lines] if lines else []
 
 
 def drill_report(results: list[dict[str, Any]]) -> list[str]:
@@ -1334,6 +1373,8 @@ def main(argv: list[str] | None = None) -> int:
         file=sys.stderr,
     )
     for line in out.get("drill") or []:
+        print(line, file=sys.stderr)
+    for line in coverage_report(out.get("watches") or []):
         print(line, file=sys.stderr)
     json.dump(out, sys.stdout, indent=2)
     sys.stdout.write("\n")

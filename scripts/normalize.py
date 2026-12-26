@@ -133,6 +133,8 @@ FURNITURE_WORDS = {"nav", "subnav", "navbar", "navigation", "sidenav", "breadcru
 FURNITURE_MAX_SHARE = 0.2
 _WORD_SPLIT = re.compile(r"[-_\s]+")
 _WS = re.compile(r"\s+")
+# An href that points at a document to download and not at a page to read.
+DOWNLOAD_HREF = re.compile(r"\.(?:pdf|docx?|rtf)(?:[?#]|$)")
 _RULE = "---"
 _EMPTY_HEADING = re.compile(r"^#{1,6}$")
 VOID = {
@@ -221,6 +223,9 @@ class Extractor(HTMLParser):
         # region, plus text lost to an unclosed DROP_SILENT element. Reported in the
         # meta sidecar: a large number means terms may be sitting where nobody is looking.
         self.dropped_region_chars = 0
+        # One entry per kept link to a downloadable document (DOWNLOAD_HREF): was it inside the
+        # document region? Many of them on a short page mean the terms are in the files, not here.
+        self.download_links: list[bool] = []
         self.reopened = 0
 
     def _emit(self, s: str) -> None:
@@ -294,6 +299,8 @@ class Extractor(HTMLParser):
         if starts_region:
             self.region_depth += 1
             self.saw_region = True
+        if tag == "a" and DOWNLOAD_HREF.search(_attr(attrs, "href")):
+            self.download_links.append(self.region_depth > 0)
         if tag in HEADINGS:
             self._emit("\n\n" + "#" * HEADINGS[tag] + " ")
             self.heading_stack.append(tag)
@@ -429,6 +436,18 @@ def extract_html(raw: bytes, selector: Selector | None = None, charset: str | No
     return tight
 
 
+def count_download_links(raw: bytes, selector: Selector | None = None, charset: str | None = None) -> int:
+    """Links to downloadable documents (PDF, Word) in the text that is kept.
+
+    Counted, never followed. A page that is mostly such links is an index of files: the
+    terms are in the downloads, and a change inside one of them does not show on the page.
+    """
+    p = Extractor(selector)
+    p.feed(raw.decode(charset or sniff_charset(raw), errors="replace"))
+    p.close()
+    return sum(p.download_links) if p.saw_region else len(p.download_links)
+
+
 def from_html(raw: bytes, selector: Selector | None = None, charset: str | None = None) -> str:
     return extract_html(raw, selector, charset)[0]
 
@@ -486,6 +505,7 @@ def main() -> None:
     charset: str | None = None
     extractor: str | None = None
     dropped: int | None = None
+    downloads: int | None = None
     if fmt == "pdf":
         normalized = from_pdf(raw)
         extractor = f"pypdf {pdf_version()}"
@@ -493,6 +513,7 @@ def main() -> None:
         charset = sniff_charset(raw, args.charset)
         try:
             normalized, dropped = extract_html(raw, selector, charset)
+            downloads = count_download_links(raw, selector, charset)
         except LookupError as e:
             sys.exit(f"normalize.py: {e} in {args.raw_file} — page restructured? treat as a fetch failure")
         except ValueError as e:
@@ -515,6 +536,8 @@ def main() -> None:
             "raw_bytes": len(raw),
             # Text inside <aside>/<form>/<label>/… within the document region: dropped, so not hashed.
             "dropped_region_chars": dropped,
+            # Links to PDF/Word files in the kept text: counted so check.py can say "this is an index page".
+            "download_links": downloads,
         }
         with open(args.meta, "w", encoding="utf-8") as f:
             json.dump(meta, f, indent=2, sort_keys=True)

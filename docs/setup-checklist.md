@@ -94,8 +94,11 @@ git add config/anthropic.json && git commit -m "agent ids" && git push
       daily check does not publish while one is open.
 - [ ] `config/anthropic.json` is committed and pushed.
 
-Re-run `setup.py` only if you change the YAML under `agent/`. Adding documents to
-watch never needs it.
+Re-run `setup.py` only if you change the YAML under `agent/`, which includes merging
+a newer version of this template: the agent's instructions reach the platform only
+when `setup.py` runs. CI and every wake-up warn when `agent/` has moved on since the
+last run (`python scripts/setup.py --drift` says the same, with no token). Adding
+documents to watch never needs it.
 
 ## 4. Secrets: where alerts go (5 min)
 
