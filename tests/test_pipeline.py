@@ -566,3 +566,14 @@ class PinConsistencyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DownloadLinks(unittest.TestCase):
+    def test_links_to_files_in_the_kept_text_are_counted(self):
+        page = (
+            b'<body><div><a href="/brochure.pdf">x</a></div><main><p>Terms.</p>'
+            b'<a href="/DPA.PDF">a</a><a href="/dpa.docx?v=2">b</a><a href="/dpa.doc#top">c</a>'
+            b'<a href="/pdf-guide/">not a file</a><a href="/notes.pdfx">nor this</a><a>bare</a></main></body>'
+        )
+        self.assertEqual(normalize.count_download_links(page), 3)  # the first is outside the document
+        self.assertEqual(normalize.count_download_links(page.replace(b"main>", b"span>")), 4)  # no region: whole page

@@ -111,7 +111,12 @@ def clock_lines(clocks: list[dict[str, Any]]) -> list[str]:
 def build_detected(root: Path, pending: dict[str, Any]) -> tuple[str, list[str]]:
     watches = watches_by_id(root)
     items = [w for w in pending.get("watches") or [] if isinstance(w, dict)]
-    changes = [w for w in items if w.get("handoff_reason") == "change"]
+    queued = [w for w in items if w.get("handoff_reason") == "change"]
+    # A snapshot taken a different way from the one before it (a monitor upgrade, a new selector,
+    # a browser update) differs for that reason alone until someone has read both. Said as a
+    # change, with deadlines, it sends people to a vendor page where nothing moved.
+    changes = [w for w in queued if w.get("status") != "pipeline_changed"]
+    rebased = [w for w in queued if w.get("status") == "pipeline_changed"]
     health = [w for w in items if w.get("handoff_reason") == "watch_health"]
     lines: list[str] = []
     for item in changes:
@@ -135,7 +140,29 @@ def build_detected(root: Path, pending: dict[str, Any]) -> tuple[str, list[str]]
         if diff:
             lines.append(f"What changed (line-by-line): {diff}")
         lines.append(
-            "Not yet classified: it may be cosmetic. The review with severity and next steps follows as a GitHub issue."
+            "Not yet classified: it may be cosmetic. If the review finds something to act on, an alert with "
+            "severity and next steps follows as a GitHub issue. If it does not, nothing more is sent: the "
+            "reason is in the run report under runs/."
+        )
+        lines.append("")
+    for item in rebased:
+        w = watches.get(str(item.get("id")), {})
+        doc = w.get("document") or {}
+        differs = item.get("pipeline_differs")
+        how = ", ".join(k for k in check.COMPARABLE_FIELDS if isinstance(differs, dict) and k in differs)
+        lines.append(
+            f"RE-READ, PROBABLY NOT A CHANGE — {w.get('counterparty', item.get('id'))}: {doc.get('title', '')}"
+        )
+        lines.append(
+            f"The monitor now reads this page differently ({how or 'its own settings changed'}), so its stored "
+            "copy was taken again. That alone makes the copy differ: nothing says the vendor changed the document."
+        )
+        diff = link(item.get("diff_path"))
+        if diff:
+            lines.append(f"Old copy against new: {diff}")
+        lines.append(
+            "The review compares the two. An alert follows as a GitHub issue only if the terms themselves moved; "
+            "no deadline runs from this message."
         )
         lines.append("")
     for item in health:
@@ -165,6 +192,10 @@ def build_detected(root: Path, pending: dict[str, Any]) -> tuple[str, list[str]]
     subject_bits = []
     if changes:
         subject_bits.append(f"{len(changes)} change{'s' if len(changes) != 1 else ''} detected")
+    if rebased:
+        subject_bits.append(
+            f"{len(rebased)} document{'s' if len(rebased) != 1 else ''} re-read after a change to the monitor"
+        )
     if health:
         subject_bits.append(f"{len(health)} document{'s' if len(health) != 1 else ''} unreadable")
     return "Terms Drift Monitor: " + ", ".join(subject_bits or ["nothing to report"]), lines

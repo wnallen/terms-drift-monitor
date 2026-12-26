@@ -6,6 +6,10 @@ and importable from tests without the Anthropic SDK installed.
 
 from __future__ import annotations
 
+import hashlib
+import json
+import os
+import sys
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -72,3 +76,56 @@ def register_hosts(reg: dict[str, Any]) -> list[str]:
             f"{len(out)} watch hosts exceed the {MAX_ALLOWLIST_HOSTS}-domain allowlist limit — split the register."
         )
     return out
+
+
+# --- the deployed agent -------------------------------------------------------
+
+AGENT_FILES = ("agent/terms-drift-monitor.agent.yaml", "agent/environment.yaml", "agent/deployment.yaml")
+DIGEST_KEY = "agent_config_sha256"
+
+
+def agent_config_digest(root: Path = ROOT) -> str:
+    """One hash over what scripts/setup.py publishes: the parsed YAML, so a comment edit does not count."""
+    h = hashlib.sha256()
+    for rel in AGENT_FILES:
+        spec = yaml.safe_load((root / rel).read_text(encoding="utf-8"))
+        h.update(rel.encode() + b"\0" + json.dumps(spec, sort_keys=True, default=str).encode() + b"\0")
+    return h.hexdigest()
+
+
+def agent_drift(root: Path = ROOT) -> str | None:
+    """Why the deployed agent may not match agent/, or None when it does (or nothing is deployed yet).
+
+    setup.py records the digest of the files it published in config/anthropic.json. The
+    system prompt, the grading rubric, the budget and the network rules reach the platform
+    only when setup.py runs: a repository whose agent/ files moved on since (a merge from
+    the template, say) keeps running the old ones, and nothing else says so.
+    """
+    config = root / "config" / "anthropic.json"
+    if not config.exists():
+        return None
+    try:
+        recorded = json.loads(config.read_text(encoding="utf-8")).get(DIGEST_KEY)
+        current = agent_config_digest(root)
+    except (OSError, ValueError, yaml.YAMLError, AttributeError) as e:
+        return f"could not compare the deployed agent with agent/ ({type(e).__name__})"
+    if not recorded:
+        return (
+            "config/anthropic.json does not record which agent/ files were deployed, so the deployed agent "
+            "cannot be checked against them. Run scripts/setup.py once and commit config/anthropic.json."
+        )
+    if recorded != current:
+        return (
+            "The files under agent/ have changed since scripts/setup.py last ran: the deployed agent still has "
+            "the earlier system prompt, rubric, budget or network rules. Run scripts/setup.py and commit "
+            "config/anthropic.json."
+        )
+    return None
+
+
+def warn_agent_drift(root: Path = ROOT) -> str | None:
+    """Print the drift, as a workflow warning when in GitHub Actions. Returns what was printed."""
+    drift = agent_drift(root)
+    if drift:
+        print(f"::warning::{drift}" if os.environ.get("GITHUB_ACTIONS") else f"warning: {drift}", file=sys.stderr)
+    return drift

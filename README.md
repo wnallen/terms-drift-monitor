@@ -195,8 +195,8 @@ Needs someone technical, once, for about 30 minutes: repository settings, a toke
 the Docket is opened. Step by step, with a test at the end:
 **[`docs/setup-checklist.md`](docs/setup-checklist.md)**.
 
-Re-run `scripts/setup.py` only when you change the YAML under `agent/`. Adding
-watches never needs it.
+Re-run `scripts/setup.py` only when you change the YAML under `agent/` (CI warns
+when the deployed agent has fallen behind those files). Adding watches never needs it.
 
 ## What an alert looks like
 

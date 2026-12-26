@@ -19,6 +19,10 @@ from pathlib import Path
 
 import anthropic
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from registerlib import warn_agent_drift
+
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG_PATH = ROOT / "config" / "anthropic.json"
 
@@ -31,6 +35,8 @@ def main() -> None:
     if not CONFIG_PATH.exists():
         sys.exit("config/anthropic.json not found — run scripts/setup.py first.")
     ids = json.loads(CONFIG_PATH.read_text())
+    # The session below runs the agent as last published, not as agent/ reads now: say so if they differ.
+    warn_agent_drift(ROOT)
 
     client = anthropic.Anthropic()
     run = client.beta.deployments.run(ids["deployment_id"])

@@ -223,7 +223,11 @@ For every change of severity `material` or `substantive` (and `watch_health` eve
         before {deadline}.
      5. Notify {owner}; note renewal leverage if a renewal is near.
      6. If accepting: record the acceptance decision and close the issue.
-   - **Last line, verbatim, always:**
+   - **Links.** Link a file of this repository by its path from the repository root, exactly
+     as the work list gives it: `[diff](alerts/<watch-id>/<RUN_TS>/diff.md)`,
+     `[current snapshot](snapshots/<watch-id>/<RUN_TS>.md)`. The workflow that files the
+     issue turns these into full links; any other relative form leads nowhere.
+   - **Last line, verbatim, always, once, underscores included:**
      `_Draft for attorney review — not legal advice. Detection by the monitor is not contractual notice._`
 3. **Do not file a GitHub issue.** This session's repository token works for git
    clone and push only; calls to the issues API are refused. The repository's
