@@ -2,7 +2,7 @@
 # pypdf is the single exact pin for PDF extraction: the daily check and the
 # intake workflow install this version (scripts/check.py refuses any other), so
 # the PDF test exercises the extractor that production snapshots are built with.
-pypdf==7.4.0
+pypdf==7.4.2
 ruff==0.17.7
 mypy==2.4.1
 types-PyYAML>=6.0.12.20261215
