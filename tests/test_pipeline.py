@@ -13,8 +13,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import yaml
-
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
@@ -23,6 +21,10 @@ import registerlib  # noqa: E402
 import validate_register  # noqa: E402
 
 NORMALIZE = ROOT / "scripts" / "normalize.py"
+# The template's example register, frozen. Assertions about the examples run against
+# this copy, so they keep holding once a deployment adds real watches to the live
+# register; the live register is only required to load and lint without errors.
+EXAMPLE_REGISTER = ROOT / "tests" / "fixtures" / "example-register.yaml"
 
 
 def norm(html: str, selector: str | None = None) -> str:
@@ -266,11 +268,17 @@ class ValidateRegisterTests(unittest.TestCase):
         for n in needles:
             self.assertTrue(any(n in e for e in errors), f"{n!r} not in {errors}")
 
-    def test_shipped_register_is_valid(self):
-        errors, warnings, total, active = validate_register.lint()
+    def test_example_register_is_valid(self):
+        errors, warnings, total, active = validate_register.lint(EXAMPLE_REGISTER)
         self.assertEqual(errors, [])
         self.assertEqual(warnings, [])
         self.assertEqual((total, active), (2, 0))
+
+    def test_live_register_has_no_errors(self):
+        # Warnings are advisory and expected while a deployment's watches are being
+        # filled in; only errors fail the build.
+        errors, _warnings, _total, _active = validate_register.lint()
+        self.assertEqual(errors, [])
 
     def test_cli_entry_point(self):
         r = subprocess.run(
@@ -443,11 +451,17 @@ class RegisterHostsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             registerlib.register_hosts(self.reg(*entries))
 
-    def test_shipped_register_round_trips(self):
-        reg = registerlib.load_register()
+    def test_example_register_round_trips(self):
+        reg = registerlib.load_register(EXAMPLE_REGISTER)
         self.assertEqual(reg["version"], 1)
         self.assertEqual(registerlib.register_hosts(reg), [])  # examples only
-        self.assertEqual(yaml.safe_load((ROOT / "register" / "watch-state.json").read_text()), {})
+
+    def test_live_register_and_state_load(self):
+        reg = registerlib.load_register()
+        self.assertEqual(reg["version"], 1)
+        self.assertIsInstance(registerlib.register_hosts(reg), list)
+        state = json.loads((ROOT / "register" / "watch-state.json").read_text(encoding="utf-8"))
+        self.assertIsInstance(state, dict)
 
 
 class PinConsistencyTests(unittest.TestCase):
