@@ -643,6 +643,7 @@ class HelperTests(unittest.TestCase):
                 "scripts/check.py",
                 "scripts/clocks.py",
                 "scripts/difftool.py",
+                "scripts/drill.py",
                 "scripts/registerlib.py",
                 "scripts/validate_register.py",
                 "requirements-dev.txt",

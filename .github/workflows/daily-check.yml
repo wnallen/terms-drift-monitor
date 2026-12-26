@@ -27,6 +27,10 @@ on:
         description: "I have reviewed the commits since the last successful daily check (releases a hold)"
         type: boolean
         default: false
+      drill:
+        description: "Drill: simulate a change on the drill watch, to test alerts end to end (docs/drill.md)"
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -76,8 +80,12 @@ jobs:
             playwright install --with-deps chromium
           fi
       - name: Check every active watch
+        env:
+          DRILL: ${{ inputs.drill || false }}
         run: |
-          python scripts/check.py run --handoff --no-prune --work-dir "$RUNNER_TEMP/work" > "$RUNNER_TEMP/worklist.json" 2> "$RUNNER_TEMP/summary.txt" || { cat "$RUNNER_TEMP/summary.txt"; exit 1; }
+          drill=""
+          if [ "$DRILL" = "true" ]; then drill="--drill"; fi
+          python scripts/check.py run $drill --handoff --no-prune --work-dir "$RUNNER_TEMP/work" > "$RUNNER_TEMP/worklist.json" 2> "$RUNNER_TEMP/summary.txt" || { cat "$RUNNER_TEMP/summary.txt"; exit 1; }
           cat "$RUNNER_TEMP/summary.txt" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Collect new and changed lane files
         id: collect

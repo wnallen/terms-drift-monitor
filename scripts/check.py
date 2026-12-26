@@ -80,6 +80,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import clocks
 import difftool
+import drill
 import normalize
 import yaml
 from difftool import changed_headings  # noqa: F401 — part of this module's surface (the Docket, tests)
@@ -140,7 +141,7 @@ _HOSTNAME_RE = re.compile(r"^[a-z0-9.-]{1,253}$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 ERROR_MAX_CHARS = 300
 SEVERITIES = ("material", "substantive", "administrative", "cosmetic")
-PIPELINES = ("curl", "browser", "web_fetch")
+PIPELINES = ("curl", "browser", "web_fetch", drill.PIPELINE)
 UNPRINTABLE_HOST = "(unprintable host)"
 # Every sentence this file can put in a result's `notes`. The publish gate (scripts/publish.py)
 # refuses a queued work list holding any other note, so the fetch job cannot hand the reviewing
@@ -587,12 +588,17 @@ def process_watch(
     pipeline: str = "curl",
     fmt_override: str | None = None,
     count_failure: bool = True,
+    advance_drill: bool = False,
 ) -> dict[str, Any]:
     """Fetch (unless raw_path is given), normalize, compare, snapshot, and update state for one watch.
 
     `count_failure=False` (the ingest path) reports a failure without bumping
     consecutive_failures: the `run` that preceded the fallback already counted
     this run's failure once, and the skill defines the counter per run.
+
+    A drill watch (`document.fetch: drill`) is not fetched: its page is built by
+    scripts/drill.py — the revision already on file, or the next one when
+    `advance_drill` is set — and then takes the same path as any other page.
     """
     wid = str(watch["id"])
     doc = watch.get("document") or {}
@@ -641,7 +647,19 @@ def process_watch(
     fetched_here = raw_path is None
     if raw_path is None:
         raw_path = work_dir / f"raw-{wid}"
-        if fmt == "html" and doc.get("fetch") == "rendered":
+        if is_drill(watch):
+            pipeline = drill.PIPELINE
+            result["pipeline"] = pipeline
+            on_file: str | None = None
+            if entry.get("last_snapshot"):
+                try:
+                    on_file = (paths.root / str(entry["last_snapshot"])).read_text(encoding="utf-8")
+                except OSError:
+                    on_file = None
+            revision = drill.next_revision(on_file, advance=advance_drill)
+            raw_path.write_text(drill.document(revision), encoding="utf-8")
+            fetched = Fetched(True, effective_url=effective_url, charset="utf-8")
+        elif fmt == "html" and doc.get("fetch") == "rendered":
             pipeline = "browser"
             result["pipeline"] = pipeline
             fetched = render_fetch(paths, effective_url, raw_path)
@@ -892,8 +910,19 @@ def summarize(
 # --- commands -----------------------------------------------------------------
 
 
+def is_drill(watch: dict[str, Any]) -> bool:
+    doc = watch.get("document")
+    return isinstance(doc, dict) and doc.get("fetch") == drill.FETCH_MODE
+
+
 def cmd_run(paths: Paths, args: argparse.Namespace) -> dict[str, Any]:
     active, invalid, skipped = load_and_triage(paths)
+    advance = bool(getattr(args, "drill", False))
+    if advance and not any(is_drill(w) for w in active):
+        # Asking for a drill and getting an ordinary quiet run must not look like a pass.
+        raise SystemExit(
+            "--drill: the register has no active watch with document.fetch: drill — add one first (docs/drill.md)"
+        )
     if args.only:
         wanted = set(args.only)
         unmatched = sorted(wanted - {w["id"] for w in active})
@@ -927,16 +956,39 @@ def cmd_run(paths: Paths, args: argparse.Namespace) -> dict[str, Any]:
         state_entry(state, str(w["id"]))
     results = []
     with ThreadPoolExecutor(max_workers=max(1, min(FETCH_WORKERS, len(active)))) as pool:
-        for result in pool.map(lambda w: process_watch(paths, w, state, run_ts, work_dir), active):
+        for result in pool.map(
+            lambda w: process_watch(paths, w, state, run_ts, work_dir, advance_drill=advance and is_drill(w)), active
+        ):
             results.append(result)  # in register order, whatever order they finished in
             save_state(paths.state, state)  # persist as results arrive so a crash loses little
     save_state(paths.state, state)
     out["notice_log_errors"] = add_clocks(paths, active, results)
     out.update(watches=results, invalid=invalid, skipped=skipped, summary=summarize(results, invalid, skipped))
+    out["drill"] = drill_report(results) if advance else []
     out["handoff"] = write_handoff(paths, out, results) if getattr(args, "handoff", False) else None
     out["worklist_path"] = str(work_dir / "worklist.json")
     Path(out["worklist_path"]).write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
     return out
+
+
+def drill_report(results: list[dict[str, Any]]) -> list[str]:
+    """One line per drill watch saying what the drill run did, for the run summary."""
+    lines = []
+    for r in results:
+        if r.get("pipeline") != drill.PIPELINE:
+            continue
+        if r.get("status") == "changed":
+            lines.append(f"drill: {r['id']} — simulated change queued; the heads-up and the review follow")
+        elif r.get("status") == "baseline":
+            lines.append(
+                f"drill: {r['id']} — no snapshot was on file, so this run took the baseline. "
+                "Run the drill once more to simulate a change"
+            )
+        else:
+            lines.append(
+                f"drill: {r['id']} — ended as {r.get('status')}, not as a change: {r.get('error') or 'see the work list'}"
+            )
+    return lines
 
 
 def clock_inputs(paths: Paths) -> tuple[dict[str, dict[str, Any]], str | None, list[dict[str, Any]], list[str]]:
@@ -1227,6 +1279,11 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--no-prune", action="store_true", help="skip the closed-issue alert prune")
     r.add_argument("--only", nargs="+", metavar="ID", help="restrict to these active watch ids (each must exist)")
     r.add_argument(
+        "--drill",
+        action="store_true",
+        help="advance every drill watch (document.fetch: drill) to its next revision, simulating a change",
+    )
+    r.add_argument(
         "--handoff",
         action="store_true",
         help="queue changes for the reviewing agent in runs/pending/ (the daily model-free check)",
@@ -1276,6 +1333,8 @@ def main(argv: list[str] | None = None) -> int:
         f"{s.get('invalid', 0)} invalid, {s.get('skipped', 0)} skipped",
         file=sys.stderr,
     )
+    for line in out.get("drill") or []:
+        print(line, file=sys.stderr)
     json.dump(out, sys.stdout, indent=2)
     sys.stdout.write("\n")
     return 0

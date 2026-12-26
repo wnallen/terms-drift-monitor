@@ -57,8 +57,8 @@ def register_hosts(reg: dict[str, Any]) -> list[str]:
         if not isinstance(w, dict) or w.get("status") not in ALLOWLISTED_STATUSES:
             continue
         doc = w.get("document") or {}
-        if not isinstance(doc, dict):
-            continue
+        if not isinstance(doc, dict) or doc.get("fetch") == "drill":
+            continue  # a drill watch is generated locally: its URL is a label and must not open the network
         for url in (doc.get("url"), doc.get("change_log_url")):
             host = allowlist_host(url)
             if host is None:

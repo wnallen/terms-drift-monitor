@@ -33,6 +33,7 @@ import harden  # noqa: E402
 import intake  # noqa: E402
 import notify  # noqa: E402
 import publish  # noqa: E402
+import registerlib  # noqa: E402
 import validate_register  # noqa: E402
 from test_check import PAGE_V1, PAGE_V2, CheckTestCase, register  # noqa: E402
 from validate_register import lint, lint_notice_log  # noqa: E402
@@ -410,6 +411,118 @@ class RenderedTests(DailyTestCase):
             self.write_register(register(rich_watch(doc_extra=extra)))
             errors = lint(self.paths.register)[0]
             self.assertEqual(not errors, ok, (extra, errors))
+
+
+DRILL_WATCH = (
+    "- id: monitor-drill\n  status: active\n  counterparty: DRILL (monitor self-test)\n"
+    "  document: {title: Drill Terms (simulated document), type: other, url: 'https://drill.example/terms', fetch: drill}\n"
+    "  incorporated_by: [{agreement: Drill agreement, our_side: customer, owner: jane@ourco.example}]\n" + RIGHTS
+)
+
+
+class DrillTests(DailyTestCase):
+    """A drill watch is generated, not fetched, and `--drill` moves it to its next revision."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        shutil.copy(ROOT / "scripts" / "drill.py", self.root / "scripts" / "drill.py")
+        self.write_register(register(DRILL_WATCH))
+
+    def test_baseline_then_unchanged_then_a_drill_is_a_change_then_unchanged_again(self) -> None:
+        (day1,) = self.at("2026-11-01T08:23:00Z", "2026-11-01T0823Z", handoff=True)["watches"]
+        self.assertEqual((day1["status"], day1["pipeline"]), ("baseline", "drill"))
+        self.assertIn("Drill revision: 0", (self.root / day1["snapshot"]).read_text())
+        (day2,) = self.at("2026-11-02T08:23:00Z", "2026-11-02T0823Z", handoff=True)["watches"]
+        self.assertEqual(day2["status"], "unchanged")
+
+        out = self.at("2026-11-03T08:23:00Z", "2026-11-03T0823Z", handoff=True, drill=True)
+        (day3,) = out["watches"]
+        self.assertEqual(day3["status"], "changed")
+        self.assertEqual(day3["notes"], [])  # nothing the publish gate would not recognise
+        self.assertIn("Drill revision: 1", (self.root / day3["snapshot"]).read_text())
+        diff = (self.root / "alerts" / "monitor-drill" / "2026-11-03T0823Z" / "diff.md").read_text()
+        self.assertIn("30 days", diff)
+        self.assertIn("10 days", diff)
+        self.assertIn("Drill Analytics Inc", diff)
+        self.assertTrue(day3["clocks"])  # deadlines come from the register entry, like any watch
+        self.assertEqual(out["handoff"], "runs/pending/2026-11-03T0823Z.json")
+        self.assertEqual(
+            out["drill"], ["drill: monitor-drill — simulated change queued; the heads-up and the review follow"]
+        )
+
+        # The next ordinary run rebuilds the revision now on file: no second alert, no "revert".
+        after = self.at("2026-11-04T08:23:00Z", "2026-11-04T0823Z", handoff=True)
+        self.assertEqual(after["watches"][0]["status"], "unchanged")
+        self.assertEqual(after["drill"], [])
+        self.assertEqual(self.fetch.calls, 0)  # never fetched
+
+    def test_the_publish_gate_adopts_a_drill_like_any_change(self) -> None:
+        self.at("2026-11-01T08:23:00Z", "2026-11-01T0823Z", handoff=True)
+        before = {p.relative_to(self.root) for p in self.root.rglob("*") if p.is_file()}
+        state_before = self.paths.state.read_text()
+        self.at("2026-11-03T08:23:00Z", "2026-11-03T0823Z", handoff=True, drill=True)
+        lane = self.root.parent / (self.root.name + "-lane")
+        self.addCleanup(shutil.rmtree, lane, True)
+        for p in self.root.rglob("*"):
+            rel = p.relative_to(self.root)
+            if p.is_file() and rel.parts[0] in ("snapshots", "alerts", "runs") and rel not in before:
+                (lane / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(p), lane / rel)
+        (lane / "register").mkdir(parents=True, exist_ok=True)
+        shutil.copy(self.paths.state, lane / publish.STATE_REL)
+        self.paths.state.write_text(state_before)
+        out = publish.cmd_adopt(self.paths, lane)
+        self.assertEqual((out["refused"], out["state_problems"]), ([], []))
+        self.assertEqual(out["pending"], ["runs/pending/2026-11-03T0823Z.json"])
+        subject, lines = notify.build_detected(self.root, json.loads((self.root / out["pending"][0]).read_text()))
+        self.assertIn("1 change detected", subject)
+        self.assertTrue(any("DRILL (monitor self-test)" in line for line in lines))  # the heads-up names it a drill
+
+    def test_a_first_drill_run_takes_the_baseline_and_says_so(self) -> None:
+        out = self.at("2026-11-01T08:23:00Z", "2026-11-01T0823Z", handoff=True, drill=True)
+        self.assertEqual(out["watches"][0]["status"], "baseline")
+        self.assertIsNone(out["handoff"])
+        self.assertIn("Run the drill once more", out["drill"][0])
+
+    def test_asking_for_a_drill_without_a_drill_watch_fails(self) -> None:
+        self.write_register(register(rich_watch()))
+        with self.assertRaises(SystemExit) as cm:
+            self.at("2026-11-01T08:23:00Z", "2026-11-01T0823Z", drill=True)
+        self.assertIn("no active watch with document.fetch: drill", str(cm.exception))
+
+    def test_a_drill_only_advances_drill_watches(self) -> None:
+        self.write_register(register(rich_watch() + DRILL_WATCH))
+        self.fetch.pages[URL] = PAGE_V1
+        self.at("2026-11-01T08:23:00Z", "2026-11-01T0823Z")
+        out = self.at("2026-11-02T08:23:00Z", "2026-11-02T0823Z", drill=True)
+        self.assertEqual(
+            {w["id"]: w["status"] for w in out["watches"]}, {"acme-dpa": "unchanged", "monitor-drill": "changed"}
+        )
+
+    def test_register_rules_for_a_drill_watch(self) -> None:
+        errors, warnings, _, active = lint(self.paths.register)
+        self.assertEqual((errors, active), ([], 1))
+        self.assertEqual(warnings, [])  # no "placeholder address", no "set a selector": neither applies to a drill
+        self.assertEqual(
+            registerlib.register_hosts(registerlib.load_register(self.paths.register)), []
+        )  # opens no host
+        self.write_register(register(DRILL_WATCH.replace("fetch: drill", "fetch: drill, format: pdf")))
+        self.assertTrue(any("applies to html documents" in e for e in lint(self.paths.register)[0]))
+        self.write_register(register(DRILL_WATCH.replace("fetch: drill", "fetch: drill, selector: main")))
+        self.assertTrue(any("takes no document.selector" in e for e in lint(self.paths.register)[0]))
+
+    def test_the_drill_page_is_stable_per_revision_and_differs_between_neighbours(self) -> None:
+        import drill
+
+        for rev in range(7):
+            self.assertEqual(drill.document(rev), drill.document(rev))
+            self.assertNotEqual(drill.document(rev), drill.document(rev + 1))
+            text = check.normalize.from_html(drill.document(rev).encode())
+            self.assertEqual(drill.revision_of(text), rev)
+            self.assertIn(drill.TITLE, text)
+            self.assertGreater(len(text), check.MIN_TEXT_CHARS)
+        self.assertIsNone(drill.revision_of("some other page"))
+        self.assertEqual(drill.next_revision(None, advance=True), 0)
 
 
 class PublishTests(DailyTestCase):

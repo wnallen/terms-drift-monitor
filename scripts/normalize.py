@@ -42,7 +42,7 @@ from typing import Any
 # Bump when the output of this script changes for the same input. Recorded in
 # every snapshot's meta; the run re-baselines (instead of alerting) when the
 # previous snapshot was produced by a different version.
-NORMALIZER_VERSION = "4"
+NORMALIZER_VERSION = "5"
 
 # Elements whose entire subtree is never document content — dropped wherever
 # they appear. A dropped element must be closed by its own end tag. One that is
@@ -112,6 +112,29 @@ BLOCK_END = {
     "footer",
 }
 MAIN_REGIONS = {"main", "article"}
+# ARIA landmark roles, treated like the elements they stand in for: role="main" marks a
+# content region, navigation/search are dropped wherever they appear (like <nav>), and
+# banner/contentinfo only outside a content region (like <header>/<footer>).
+ROLE_REGION = "main"
+ROLE_DROP_ALWAYS = {"navigation", "search"}
+ROLE_DROP_CHROME = {"banner", "contentinfo"}
+# Fallback furniture — applied ONLY when the register gives no selector. Many sites put a
+# sub-navigation or breadcrumb inside <main> as a plain <div>/<ul>, where none of the rules
+# above can see it, so a menu edit would read as a change to the terms. A container whose
+# id or class carries one of these words (whole word between "-"/"_" separators, so
+# "m-subnav" and "licensing-sidenav" match and "navy" does not) is dropped like <nav>.
+# The words are navigation only: "banner", "header" and "sidebar" containers too often
+# hold the document title, its effective date, or a carve-out.
+FURNITURE_TAGS = {"div", "section", "ul", "ol"}
+FURNITURE_WORDS = {"nav", "subnav", "navbar", "navigation", "sidenav", "breadcrumb", "breadcrumbs"}
+# A name-based guess must never hide the document. If these drops would remove more than
+# this share of the text, the guess is wrong for this page (a wrapper named "nav-layout"
+# around everything) and none of them is applied.
+FURNITURE_MAX_SHARE = 0.2
+_WORD_SPLIT = re.compile(r"[-_\s]+")
+_WS = re.compile(r"\s+")
+_RULE = "---"
+_EMPTY_HEADING = re.compile(r"^#{1,6}$")
 VOID = {
     "area",
     "base",
@@ -159,6 +182,11 @@ class Selector:
         return not self.classes or self.classes <= set(a.get("class", "").split())
 
 
+def _attr(attrs: list[tuple[str, str | None]], name: str) -> str:
+    """The attribute's value, lowercased and stripped ("" when absent)."""
+    return next(((v or "").strip().lower() for k, v in attrs if k.lower() == name), "")
+
+
 class Extractor(HTMLParser):
     """Emits (in_region, text_fragment) pairs in document order.
 
@@ -169,9 +197,13 @@ class Extractor(HTMLParser):
     add text to a snapshot but can never silently remove the rest of the page.
     """
 
-    def __init__(self, selector: Selector | None = None) -> None:
+    def __init__(self, selector: Selector | None = None, *, furniture: bool = False) -> None:
         super().__init__(convert_charrefs=True)
         self.selector = selector
+        # Drop name-matched navigation containers (FURNITURE_WORDS). Never with a selector:
+        # a person chose that element, and what is inside it is theirs to judge.
+        self.furniture = furniture and selector is None
+        self.heading_stack: list[str] = []
         self.region_depth = 0
         self.saw_region = False
         # Open-tag stack of region starts so arbitrary selected elements
@@ -197,7 +229,18 @@ class Extractor(HTMLParser):
     def _is_region_start(self, tag: str, attrs: list[tuple[str, str | None]]) -> bool:
         if self.selector is not None:
             return self.selector.matches(tag, attrs)
-        return tag in MAIN_REGIONS
+        return tag in MAIN_REGIONS or _attr(attrs, "role") == ROLE_REGION
+
+    def _is_dropped(self, tag: str, attrs: list[tuple[str, str | None]]) -> bool:
+        if tag in DROP_ALWAYS or (tag in DROP_CHROME and self.region_depth == 0):
+            return True
+        role = _attr(attrs, "role")
+        if role in ROLE_DROP_ALWAYS or (role in ROLE_DROP_CHROME and self.region_depth == 0):
+            return True
+        if self.furniture and tag in FURNITURE_TAGS:
+            names = f"{_attr(attrs, 'id')} {_attr(attrs, 'class')}".lower()
+            return not FURNITURE_WORDS.isdisjoint(_WORD_SPLIT.split(names))
+        return False
 
     def _dropped_text_chars(self) -> int:
         """Characters of prose in the buffered subtree (nested DROP_SILENT content excluded)."""
@@ -242,7 +285,7 @@ class Extractor(HTMLParser):
             if tag not in VOID:
                 self.drop_stack.append(tag)
             return
-        if tag in DROP_ALWAYS or (tag in DROP_CHROME and self.region_depth == 0):
+        if self._is_dropped(tag, attrs):
             self.drop_stack, self.drop_events = [tag], []
             self.drop_root = tag
             self.drop_in_region = self.region_depth > 0
@@ -253,6 +296,7 @@ class Extractor(HTMLParser):
             self.saw_region = True
         if tag in HEADINGS:
             self._emit("\n\n" + "#" * HEADINGS[tag] + " ")
+            self.heading_stack.append(tag)
         elif tag == "li":
             self._emit("\n- ")
         elif tag in ("br", "tr", "dt"):
@@ -278,6 +322,8 @@ class Extractor(HTMLParser):
             # An element opened BEFORE the dropped one is closing: the dropped element was
             # never closed. Replay it as content, then let this end tag take effect.
             self._end_drop(closed=False)
+        if tag in self.heading_stack:
+            del self.heading_stack[self.heading_stack.index(tag) :]
         if tag in HEADINGS or tag == "tr":
             self._emit("\n")
         elif tag in ("td", "th"):
@@ -295,6 +341,10 @@ class Extractor(HTMLParser):
     def handle_data(self, data: str) -> None:
         if self.drop_stack:
             self.drop_events.append(("data", None, data))
+        elif self.heading_stack:
+            # A heading is one line. Source line breaks inside it (<h2>\n  Title\n</h2>) would
+            # otherwise leave a bare "##" with the title demoted to a paragraph below it.
+            self._emit(_WS.sub(" ", data))
         else:
             self._emit(data)
 
@@ -314,11 +364,17 @@ def tidy(text: str) -> str:
             line = line[:-2]
         lines.append(line)
     out: list[str] = []
+    last_text = ""  # the last non-blank line kept
     for line in lines:
+        if _EMPTY_HEADING.match(line):
+            continue  # a heading with no text (an icon, an image) says nothing
+        if line == _RULE and last_text in ("", _RULE):
+            continue  # a rule with nothing above it, or straight after another rule
         if line == "" and (not out or out[-1] == ""):
             continue
         out.append(line)
-    while out and out[-1] == "":
+        last_text = line or last_text
+    while out and out[-1] in ("", _RULE):  # ...and a rule with nothing below it
         out.pop()
     return "\n".join(out) + "\n"
 
@@ -352,14 +408,25 @@ def sniff_charset(raw: bytes, declared: str | None = None) -> str:
 def extract_html(raw: bytes, selector: Selector | None = None, charset: str | None = None) -> tuple[str, int]:
     """(normalized text, characters of text dropped inside the document region)."""
     text = raw.decode(charset or sniff_charset(raw), errors="replace")
-    p = Extractor(selector)
-    p.feed(text)
-    p.close()
-    if selector is not None and not p.saw_region:
-        raise LookupError(f"selector {selector.text!r} matched nothing")
-    # Prefer region content when the page marks one; else whole body.
-    fragments = [s for in_region, s in p.out if in_region] if p.saw_region else [s for _, s in p.out]
-    return tidy("".join(fragments)), p.dropped_region_chars
+
+    def extract(*, furniture: bool) -> tuple[str, int]:
+        p = Extractor(selector, furniture=furniture)
+        p.feed(text)
+        p.close()
+        if selector is not None and not p.saw_region:
+            raise LookupError(f"selector {selector.text!r} matched nothing")
+        # Prefer region content when the page marks one; else whole body.
+        fragments = [s for in_region, s in p.out if in_region] if p.saw_region else [s for _, s in p.out]
+        return tidy("".join(fragments)), p.dropped_region_chars
+
+    plain = extract(furniture=False)
+    if selector is not None:
+        return plain
+    tight = extract(furniture=True)
+    # The name-based drops are a guess; keep them only while they trim, not gut, the page.
+    if len(tight[0].strip()) < (1 - FURNITURE_MAX_SHARE) * len(plain[0].strip()):
+        return plain
+    return tight
 
 
 def from_html(raw: bytes, selector: Selector | None = None, charset: str | None = None) -> str:
