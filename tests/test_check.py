@@ -633,8 +633,9 @@ class HelperTests(unittest.TestCase):
         self.assertIsNone(check.page_last_updated("Effective immediately upon posting."))  # no digit, not a date line
         self.assertEqual(check.page_last_updated("Version 4.2\n"), "Version 4.2")
 
-    def test_cli_runs_against_shipped_register(self) -> None:
-        # A copy of the shipped repo (example watches only, so nothing is fetched) exercises arg parsing and output shape.
+    def test_cli_runs_against_example_register(self) -> None:
+        # A copy of the scripts beside the frozen example register (inactive watches only, so nothing is
+        # fetched) exercises arg parsing and output shape, whatever the live register now watches.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "repo"
             for rel in (
@@ -645,11 +646,14 @@ class HelperTests(unittest.TestCase):
                 "scripts/registerlib.py",
                 "scripts/validate_register.py",
                 "requirements-dev.txt",
-                "register/watch-register.yaml",
-                "register/watch-state.json",
             ):
                 (root / rel).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy(ROOT / rel, root / rel)
+            (root / "register").mkdir()
+            shutil.copy(
+                ROOT / "tests" / "fixtures" / "example-register.yaml", root / "register" / "watch-register.yaml"
+            )
+            (root / "register" / "watch-state.json").write_text("{}\n", encoding="utf-8")
             work = Path(tmp) / "work"
             r = subprocess.run(
                 [
