@@ -306,7 +306,9 @@ class GoogleDrive(SiteCase):
         self.assertFalse([c for c in rec.calls if "/upload/" in c["url"]])
 
     def test_no_upload_session_is_a_failure(self) -> None:
-        replies = [r if "/upload/drive/v3/files" not in r[0] else (r[0], {}, {}) for r in gd_replies([])]
+        replies: list[tuple[str, dict[str, str], Any]] = [
+            r if "/upload/drive/v3/files" not in r[0] else (r[0], {}, {}) for r in gd_replies([])
+        ]
         rc, out, _ = self.run_main(GD_ENV, Recorder(replies))
         self.assertEqual(rc, 1)
         self.assertIn("did not open an upload session", out)
