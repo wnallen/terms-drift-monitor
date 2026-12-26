@@ -123,6 +123,79 @@ class NormalizeHtmlTests(unittest.TestCase):
         self.assertEqual(norm("<main><ul><li><p>One<li><p>Two</ul></main>"), "- One\n- Two\n")
 
 
+class LandmarkAndFallbackTests(unittest.TestCase):
+    """ARIA landmarks, and the name-based furniture drop that applies only without a selector."""
+
+    BODY = "<h1>Terms</h1><p>" + "Binding clause text. " * 20 + "</p>"
+    SUBNAV = '<div id="m-subnav"><ul><li>Security Services</li><li>Use Cases</li></ul></div>'
+
+    def test_role_main_marks_the_region(self):
+        out = norm(f'<body><div>Site strapline</div><div role="main">{self.BODY}</div></body>')
+        self.assertNotIn("strapline", out)
+        self.assertTrue(out.startswith("# Terms\n"))
+
+    def test_landmark_roles_are_dropped_like_their_elements(self):
+        page = (
+            '<body><div role="banner">Vendor home</div><main>'
+            f'<div role="navigation">Docs menu</div><div role="search">Search terms</div>{self.BODY}'
+            '<div role="contentinfo">Version 7 of these terms</div></main><div role="contentinfo">Copyright</div></body>'
+        )
+        out = norm(page)
+        for gone in ("Vendor home", "Docs menu", "Search terms", "Copyright"):
+            self.assertNotIn(gone, out)
+        self.assertIn("Version 7 of these terms", out)  # inside the region it is a footer note, not chrome
+
+    def test_navigation_container_inside_main_is_dropped_without_a_selector(self):
+        for furniture in (
+            self.SUBNAV,
+            '<div class="licensing-sidenav"><a>Welcome</a><hr><a>Other Documents</a></div>',
+            '<ul class="page_breadcrumbs"><li>Legal</li><li>Terms</li></ul>',
+            '<section class="Top-Nav wide">Products</section>',
+        ):
+            with self.subTest(furniture=furniture):
+                out = norm(f"<body><main>{furniture}{self.BODY}</main></body>")
+                self.assertTrue(out.startswith("# Terms\n"), out[:80])
+
+    def test_a_selector_switches_the_name_based_drop_off(self):
+        page = f"<body><main>{self.SUBNAV}{self.BODY}</main></body>"
+        self.assertNotIn("Security Services", norm(page))
+        self.assertIn("Security Services", norm(page, selector="main"))
+
+    def test_only_whole_words_on_container_elements_match(self):
+        page = (
+            f'<body><main><div class="navy-theme">Clause in a navy box.</div>'
+            f'<p class="nav">Clause in a paragraph.</p>{self.BODY}</main></body>'
+        )
+        out = norm(page)
+        self.assertIn("Clause in a navy box.", out)
+        self.assertIn("Clause in a paragraph.", out)
+
+    def test_a_drop_that_would_gut_the_page_is_not_applied(self):
+        # A layout wrapper that happens to be called "nav-…" holds the whole document.
+        page = f'<body><main><div class="nav-layout">{self.BODY}{self.SUBNAV}</div></main></body>'
+        out = norm(page)
+        self.assertIn("Binding clause text.", out)
+        self.assertIn("Security Services", out)  # all or nothing: the guess was wrong for this page
+
+    def test_dropped_navigation_inside_the_region_is_counted(self):
+        menu = '<div class="subnav">' + "<a>Another long menu entry</a> " * 20 + "</div>"
+        _, dropped = normalize.extract_html(f"<body><main>{menu}{self.BODY * 8}</main></body>".encode())
+        self.assertGreater(dropped, 300)  # reported, so check.py can say that text here is not monitored
+
+
+class HeadingAndRuleTests(unittest.TestCase):
+    def test_a_heading_broken_across_source_lines_stays_a_heading(self):
+        out = norm("<main><h1>\n   <span>\n Licensing\n Resources </span>\n</h1><p>Text.</p></main>")
+        self.assertEqual(out, "# Licensing Resources\nText.\n")
+
+    def test_an_empty_heading_leaves_nothing(self):
+        self.assertEqual(norm("<main><h2><img src=x.png></h2><p>Text.</p><h3> </h3></main>"), "Text.\n")
+
+    def test_rules_with_nothing_between_or_around_them_are_dropped(self):
+        out = norm("<main><hr><hr><p>One.</p><hr><hr><p>Two.</p><hr></main>")
+        self.assertEqual(out, "One.\n\n---\n\nTwo.\n")
+
+
 class UnclosedDropTests(unittest.TestCase):
     """A dropped element that is never closed must not take the rest of the page with it."""
 

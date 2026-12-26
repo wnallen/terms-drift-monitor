@@ -212,6 +212,8 @@ calendar subscription this way — they import the calendar file instead.
       first snapshot ("baseline").
 - [ ] Open the Docket (after the `dashboard` workflow finishes). The document appears
       under **Documents** as *Watching*.
+- [ ] Prove the whole path once, not only the channel: run a drill (`docs/drill.md`). It simulates a
+      change on a generated page and should end in a heads-up and an alert issue.
 - [ ] Check the alert channel works: *Actions → test-notice → Run workflow*. A test
       message should arrive within a minute. It uses the secrets as GitHub holds them,
       which a local run cannot check. (Email is sent with STARTTLS: use port 587, not 465.)

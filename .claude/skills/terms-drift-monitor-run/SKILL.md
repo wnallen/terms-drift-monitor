@@ -92,6 +92,10 @@ Handle every item by `handoff_reason` and `status`:
   content is substantively identical, write "pipeline change, no substantive change"
   in the run report and raise no alert. If the texts differ substantively, continue
   to Phase 2 as a normal change.
+- **A drill** — an item whose `pipeline` is `drill` belongs to the monitor's self-test watch
+  (`document.fetch: drill`, `docs/drill.md`): the page is generated, not a vendor's. Review it
+  exactly as you would a real change — that is what the drill tests — and open the analysis
+  with one line saying it is a drill with no legal effect.
 - **`watch_health` / `failed`** — the document could not be read for 3 checks in a
   row (`error` says why). Raise a **watch-health alert** in Phase 5 (severity
   `administrative`, category `watch_health`): until fixed the document is not being

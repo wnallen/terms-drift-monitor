@@ -173,11 +173,11 @@ Design choices worth knowing:
 | `runs/pending/` | daily check | Queue of detected changes awaiting review. Empty when everything is reviewed. |
 | `runs/` | agent | One report per review session. |
 | `.github/ISSUE_TEMPLATE/` | you | The two forms. |
-| `.github/workflows/` | you | `daily-check` (detect), `file-alerts` (file the issue for each reviewed alert and deliver it), `notify-on-alert` (deliver an alert issue a person opens), `intake` (forms → PRs), `dashboard` (build the Docket), `ci`, `protected-paths-guard` (tripwire), `hold` (the gate before any job that runs scripts with secrets), `send-notice` (the sender; runs no repository code), `test-notice` (check your Slack/email secrets). |
+| `.github/workflows/` | you | `daily-check` (detect), `file-alerts` (file the issue for each reviewed alert and deliver it), `notify-on-alert` (deliver an alert issue a person opens), `intake` (forms → PRs), `dashboard` (build the Docket), `ci`, `protected-paths-guard` (tripwire), `hold` (the gate before any job that runs scripts with secrets), `send-notice` (the sender; runs no repository code), `test-notice` (check your Slack/email secrets). `daily-check` run by hand with **drill** ticked simulates a change end to end (`docs/drill.md`). |
 | `.claude/skills/terms-drift-monitor-run/` | you (via PR) | The review methodology the agent follows. |
 | `agent/` | you | Agent, environment, and deployment definitions. |
 | `scripts/dashboard.py`, `scripts/dashboard/` | you | The Docket page and calendar feed (above). `scripts/demo.py` writes the invented dataset behind `--demo`. `scripts/deliver.py` puts the built page in a firm drive when `DOCKET_DRIVE` is set. |
-| `scripts/` | you | `check.py` (fetch → snapshot → diff → queue; `pending`/`record-alert`/`resolve` for the agent), `normalize.py`, `render.py` (headless browser), `clocks.py` (deadline arithmetic), `difftool.py` (time-bounded diff), `publish.py` (the gate between the two jobs), `notify.py` (Slack/email), `intake.py` (forms), `setup.py`, `run_now.py`, `validate_register.py`, `registerlib.py`. |
+| `scripts/` | you | `check.py` (fetch → snapshot → diff → queue; `pending`/`record-alert`/`resolve` for the agent), `normalize.py`, `render.py` (headless browser), `drill.py` (the simulated page behind a drill), `clocks.py` (deadline arithmetic), `difftool.py` (time-bounded diff), `publish.py` (the gate between the two jobs), `notify.py` (Slack/email), `intake.py` (forms), `setup.py`, `run_now.py`, `validate_register.py`, `registerlib.py`. |
 | `tests/` | you | Regression tests for all of the above — run by CI. |
 | `docs/` | you | `lawyer-guide.md` (using it), `setup-checklist.md` (installing it), `hardening.md` (security model and GitHub-side enforcement). |
 

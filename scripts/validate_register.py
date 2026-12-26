@@ -37,7 +37,9 @@ DOC_TYPES = {
     "other",
 }
 FORMATS = {"html", "pdf"}
-FETCH_MODES = {"static", "rendered"}
+FETCH_MODES = {"static", "rendered", "drill"}
+# `drill`: the page is built by scripts/drill.py and never fetched (docs/drill.md).
+HTML_ONLY_FETCH = {"rendered", "drill"}
 RUNS_FROM = {"notice", "posting"}
 METHODS = {"email", "portal", "posting_only", "none"}
 SIDES = {"customer", "vendor"}
@@ -228,7 +230,7 @@ def lint_report(path: Path = REGISTER_PATH) -> LintReport:
                 f"{label}: document.url {URL_RULE}",
                 i,
             )
-        elif w.get("status") == "active":
+        elif w.get("status") == "active" and doc.get("fetch") != "drill":  # a drill's URL is a label, never fetched
             host = allowlist_host(str(doc["url"])) or ""
             if host.endswith((".example", ".test", ".invalid")):
                 warn(
@@ -255,8 +257,10 @@ def lint_report(path: Path = REGISTER_PATH) -> LintReport:
         if "fetch" in doc:
             if doc["fetch"] not in FETCH_MODES:
                 error(f"{label}: document.fetch must be one of {sorted(FETCH_MODES)}", i)
-            elif doc["fetch"] == "rendered" and doc.get("format") == "pdf":
-                error(f"{label}: document.fetch: rendered applies to html documents, not pdf", i)
+            elif doc["fetch"] in HTML_ONLY_FETCH and doc.get("format") == "pdf":
+                error(f"{label}: document.fetch: {doc['fetch']} applies to html documents, not pdf", i)
+            elif doc["fetch"] == "drill" and (doc.get("selector") or doc.get("change_log_url")):
+                error(f"{label}: a drill watch takes no document.selector or document.change_log_url", i)
         if "min_chars" in doc:
             mc = doc["min_chars"]
             if not isinstance(mc, int) or isinstance(mc, bool) or mc < 0:
@@ -267,7 +271,7 @@ def lint_report(path: Path = REGISTER_PATH) -> LintReport:
                 error(f"{label}: document.selector must be a simple selector (tag, #id, .class, tag#id.class)", i)
             elif doc.get("format") == "pdf":
                 warn(f"{label}: document.selector is ignored for pdf documents", i)
-        elif doc.get("format", "html") == "html" and w.get("status") == "active":
+        elif doc.get("format", "html") == "html" and w.get("status") == "active" and doc.get("fetch") != "drill":
             # Advisory: the watch works without a selector (the normalizer falls back to
             # <main>/<article>, then the whole body), but page furniture is then hashed too.
             hint = " (selector_hint is advisory only and does not do this)" if doc.get("selector_hint") else ""
