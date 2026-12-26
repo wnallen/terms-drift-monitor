@@ -1,2 +1,2 @@
-anthropic>=2.21.0,<3
+anthropic>=2.25.0,<3
 PyYAML>=6.0.5
