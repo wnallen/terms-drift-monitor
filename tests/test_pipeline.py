@@ -557,15 +557,27 @@ class PinConsistencyTests(unittest.TestCase):
         import yaml
 
         daily = yaml.safe_load((ROOT / ".github" / "workflows" / "daily-check.yml").read_text(encoding="utf-8"))
-        (slot,) = daily[True]["schedule"]  # PyYAML reads the key `on` as True
-        minute, hours, *rest = slot["cron"].split()
-        self.assertEqual(rest, ["*", "*", "*"])
-        self.assertGreaterEqual(len(hours.split(",")), 3)  # GitHub starts schedules hours late: one slot is not enough
-        self.assertNotIn(minute, ("0", "30"))  # the busiest minutes are delayed most
+        slots = [entry["cron"].split() for entry in daily[True]["schedule"]]  # PyYAML reads the key `on` as True
+        # GitHub starts schedules hours late, so one slot is not enough; each slot that stops
+        # still costs job-minutes here and in file-alerts and dashboard, so not many either.
+        self.assertEqual(len(slots), 3)
+        for minute, hour, *rest in slots:
+            self.assertEqual(rest, ["*", "*", "*"])
+            self.assertTrue(hour.isdigit())  # one hour per entry: github.event.schedule says which slot a run is
+            self.assertNotIn(minute, ("0", "30"))  # the busiest minutes are delayed most
+        hours = [int(hour) for _, hour, *_ in slots]
+        self.assertEqual(hours, sorted(hours))
+        self.assertLess(hours[-1], 24)
         jobs = daily["jobs"]
         due = jobs["due"]
         self.assertEqual(due["permissions"], {"actions": "read"})
         self.assertNotIn("uses", json.dumps(due))  # no checkout: it runs no repository code
+        # A slot's day starts at the first slot, not at midnight UTC: a slot started after
+        # midnight must neither repeat yesterday's check nor use up today's.
+        (step,) = due["steps"]
+        self.assertEqual(step["env"]["SLOT"], "${{ github.event.schedule }}")
+        self.assertEqual(step["env"]["FIRST_SLOT"], f"{hours[0]:02d}:{int(slots[0][0]):02d}")
+        self.assertIn('since="${day}T${FIRST_SLOT}:00Z"', step["run"])
         self.assertEqual(jobs["check"]["needs"], "due")
         self.assertIn("needs.due.outputs.due != 'false'", jobs["check"]["if"])  # doubt means: check
         self.assertIn("needs.check.result == 'success'", jobs["publish"]["if"])

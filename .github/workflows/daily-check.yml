@@ -20,15 +20,25 @@
 #
 # The schedule has several slots because GitHub starts scheduled workflows late,
 # by hours on a quiet repository (6 to 11 hours, measured). `due` lets the first
-# slot that GitHub honours each UTC day do the work; every later slot that day
-# finds that run and stops, so there is one check, one commit and one Monday
-# digest a day. A slot also runs if the earlier one failed: a free retry. Runs
-# started by hand are never skipped and do not use up the day's check.
+# slot that GitHub starts do the day's work; every later slot finds that run and
+# stops, so there is one check, one commit and one Monday digest a day. A slot
+# also runs if the earlier one failed: a free retry. Runs started by hand are
+# never skipped and do not use up the day's check.
+#
+# "The day" is the day a slot was SCHEDULED for, not the day it started on: a
+# slot that GitHub starts after midnight UTC still belongs to the day before. It
+# stops if that day was checked, and whether it stops or runs it never uses up
+# the next day's check.
 name: daily-check
 on:
   schedule:
-    # 04:23 to 12:23 UTC, every two hours: the first one to start is the day's check.
-    - cron: "23 4,6,8,10,12 * * *"
+    # One entry per slot, so a run knows which slot it is (github.event.schedule). The first
+    # one to start is the day's check. Three, not more: a slot that stops still costs a few
+    # job-minutes here and in the workflows that follow this one (file-alerts, dashboard).
+    # The first entry is the day's first slot: FIRST_SLOT in the `due` job must match it.
+    - cron: "23 4 * * *"
+    - cron: "23 8 * * *"
+    - cron: "23 12 * * *"
   workflow_dispatch:
     inputs:
       reviewed:
@@ -58,7 +68,7 @@ jobs:
     with:
       reviewed: ${{ inputs.reviewed || false }}
 
-  # Has an earlier slot already checked today? Runs no repository code. Any doubt (an API
+  # Has an earlier slot already done this slot's day? Runs no repository code. Any doubt (an API
   # error, an unexpected answer) means "due": checking twice costs little, not checking is the failure.
   due:
     runs-on: ubuntu-latest
@@ -74,11 +84,34 @@ jobs:
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
           EVENT: ${{ github.event_name }}
+          SLOT: ${{ github.event.schedule }}
+          FIRST_SLOT: "04:23"
         run: |
           due=true
           if [ "$EVENT" = "schedule" ]; then
-            today="$(date -u +%F)"
-            ids="$(gh api -X GET "repos/$REPO/actions/workflows/daily-check.yml/runs" -f event=schedule -f status=success -f "created=>=$today" -f per_page=20 --jq '.workflow_runs[].id' 2>/dev/null)" || ids=""
+            # The day this slot was scheduled for: today if its time of day has passed, else
+            # yesterday (GitHub started it after midnight UTC). A check counts for that day if it
+            # started at or after the day's first slot. A straggler from the day before therefore
+            # finds its own day's check and stops, and if it does run, it runs before today's
+            # first slot and so never counts as today's check.
+            since=""
+            read -r minute hour _ <<EOF
+          $SLOT
+          EOF
+            case "${minute:-x}${hour:-x}" in ''|*[!0-9]*) ;; *)
+              day="$(date -u +%F)"
+              slot_at="$(date -u -d "$(printf '%sT%02d:%02d:00Z' "$day" "$((10#$hour))" "$((10#$minute))")" +%s)" || slot_at=""
+              if [ -n "$slot_at" ]; then
+                if [ "$(date -u +%s)" -lt "$slot_at" ]; then day="$(date -u -d "$day -1 day" +%F)"; fi
+                since="${day}T${FIRST_SLOT}:00Z"
+              fi ;;
+            esac
+            ids=""
+            if [ -n "$since" ]; then
+              ids="$(gh api -X GET "repos/$REPO/actions/workflows/daily-check.yml/runs" -f event=schedule -f status=success -f "created=>=$since" -f per_page=20 --jq '.workflow_runs[].id' 2>/dev/null)" || ids=""
+            else
+              echo "::warning::Could not tell which slot this is (\"$SLOT\"), so the check runs."
+            fi
             for id in $ids; do
               case "$id" in ''|*[!0-9]*) continue ;; esac
               if [ "$id" = "$RUN_ID" ]; then continue; fi
@@ -86,7 +119,7 @@ jobs:
               ran="$(gh api "repos/$REPO/actions/runs/$id/jobs" --jq '[.jobs[] | select(.name == "check" and .conclusion == "success")] | length' 2>/dev/null)" || ran=0
               if [ "$ran" = "1" ]; then
                 due=false
-                echo "::notice::Already checked today by scheduled run $id: this slot does nothing."
+                echo "::notice::Already checked since $since by scheduled run $id: this slot does nothing."
                 break
               fi
             done
