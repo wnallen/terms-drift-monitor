@@ -284,8 +284,10 @@ cap pauses rather than overspending, and its handoff stays queued for the next o
   loudly (watch-health alert, digest line) rather than silently; the practical
   fallback is watching the vendor's PDF or changelog URL instead.
 - Scheduled workflows can start late at busy times, and GitHub disables schedules in
-  public repositories with no activity for 60 days — the daily commit keeps this one
-  active.
+  public repositories with no activity for 60 days. A monitor with at least one active
+  watch commits every day, which counts as activity. One with none (this template as
+  published) commits nothing, so its schedule will be switched off; re-enable the
+  `daily-check` workflow under *Actions* if that happens.
 
 ## Security model
 
