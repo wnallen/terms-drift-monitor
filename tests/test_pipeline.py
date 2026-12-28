@@ -553,6 +553,26 @@ class PinConsistencyTests(unittest.TestCase):
         self.assertIn("pip install --require-hashes -r requirements-render-lock.txt", daily)
         self.assertNotIn("pip install -r requirements-render.txt", daily)
 
+    def test_the_daily_check_has_several_slots_and_only_the_first_does_the_work(self) -> None:
+        import yaml
+
+        daily = yaml.safe_load((ROOT / ".github" / "workflows" / "daily-check.yml").read_text(encoding="utf-8"))
+        (slot,) = daily[True]["schedule"]  # PyYAML reads the key `on` as True
+        minute, hours, *rest = slot["cron"].split()
+        self.assertEqual(rest, ["*", "*", "*"])
+        self.assertGreaterEqual(len(hours.split(",")), 3)  # GitHub starts schedules hours late: one slot is not enough
+        self.assertNotIn(minute, ("0", "30"))  # the busiest minutes are delayed most
+        jobs = daily["jobs"]
+        due = jobs["due"]
+        self.assertEqual(due["permissions"], {"actions": "read"})
+        self.assertNotIn("uses", json.dumps(due))  # no checkout: it runs no repository code
+        self.assertEqual(jobs["check"]["needs"], "due")
+        self.assertIn("needs.due.outputs.due != 'false'", jobs["check"]["if"])  # doubt means: check
+        self.assertIn("needs.check.result == 'success'", jobs["publish"]["if"])
+        # The hold still runs in every slot: a green run is what the next hold measures from.
+        self.assertNotIn("needs", jobs["hold"])
+        self.assertNotIn("if", jobs["hold"])
+
     def test_workflows_install_pypdf_from_the_single_pin(self):
         import re
 

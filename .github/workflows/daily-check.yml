@@ -17,10 +17,18 @@
 #
 # If either job fails, `alarm` says so: a monitor that fails silently is worse
 # than no monitor.
+#
+# The schedule has several slots because GitHub starts scheduled workflows late,
+# by hours on a quiet repository (6 to 11 hours, measured). `due` lets the first
+# slot that GitHub honours each UTC day do the work; every later slot that day
+# finds that run and stops, so there is one check, one commit and one Monday
+# digest a day. A slot also runs if the earlier one failed: a free retry. Runs
+# started by hand are never skipped and do not use up the day's check.
 name: daily-check
 on:
   schedule:
-    - cron: "23 8 * * *" # daily 08:23 UTC — before the US working day, clear of the weekly backstop review
+    # 04:23 to 12:23 UTC, every two hours: the first one to start is the day's check.
+    - cron: "23 4,6,8,10,12 * * *"
   workflow_dispatch:
     inputs:
       reviewed:
@@ -50,7 +58,45 @@ jobs:
     with:
       reviewed: ${{ inputs.reviewed || false }}
 
+  # Has an earlier slot already checked today? Runs no repository code. Any doubt (an API
+  # error, an unexpected answer) means "due": checking twice costs little, not checking is the failure.
+  due:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      due: ${{ steps.due.outputs.due }}
+    steps:
+      - id: due
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          due=true
+          if [ "$EVENT" = "schedule" ]; then
+            today="$(date -u +%F)"
+            ids="$(gh api -X GET "repos/$REPO/actions/workflows/daily-check.yml/runs" -f event=schedule -f status=success -f "created=>=$today" -f per_page=20 --jq '.workflow_runs[].id' 2>/dev/null)" || ids=""
+            for id in $ids; do
+              case "$id" in ''|*[!0-9]*) continue ;; esac
+              if [ "$id" = "$RUN_ID" ]; then continue; fi
+              # A green run whose check job was skipped was itself a later slot: it does not count.
+              ran="$(gh api "repos/$REPO/actions/runs/$id/jobs" --jq '[.jobs[] | select(.name == "check" and .conclusion == "success")] | length' 2>/dev/null)" || ran=0
+              if [ "$ran" = "1" ]; then
+                due=false
+                echo "::notice::Already checked today by scheduled run $id: this slot does nothing."
+                break
+              fi
+            done
+          fi
+          echo "due=$due" >> "$GITHUB_OUTPUT"
+
   check:
+    needs: due
+    # Anything but an explicit "false" runs the check, a failed `due` job included.
+    if: ${{ !cancelled() && needs.due.outputs.due != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -104,7 +150,8 @@ jobs:
 
   publish:
     needs: [hold, check]
-    if: needs.check.outputs.files != '0'
+    # Stated in full, so a failed `due` job cannot skip this: only the hold and the check decide.
+    if: ${{ !cancelled() && needs.hold.result == 'success' && needs.check.result == 'success' && needs.check.outputs.files != '0' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
