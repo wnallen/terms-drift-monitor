@@ -148,6 +148,11 @@ Design choices worth knowing:
   also pins down *when* it was posted to a one-day range — the fact a "runs from
   posting" window turns on. The agent runs only for real changes, plus a weekly
   backstop that picks up anything a failed wake-up left queued.
+- **The time of day is GitHub's, not yours.** GitHub starts scheduled workflows late,
+  by hours on a quiet repository. The daily check therefore has three slots, at 04:23,
+  08:23 and 12:23 UTC; the first one GitHub starts does the day's check and the others
+  stop at once. Expect the check, and the Monday digest, some time in the US morning,
+  not at a fixed minute.
 - **The session with a model in it never touches the internet.** Hostile pages are
   fetched in a job with no credentials; the agent sees only committed text. Adding a
   watch therefore needs no allowlist change and no re-provisioning.
