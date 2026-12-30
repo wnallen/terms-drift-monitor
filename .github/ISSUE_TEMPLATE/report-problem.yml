@@ -1,0 +1,67 @@
+name: Report a problem with the monitor
+description: A bug in the tool itself, something unclear in the docs, or a suggestion. Not for adding a watch.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this for the monitor itself: a wrong result, a failed run, a confusing instruction, or an idea.
+        To watch a document or log a vendor's notice, use the other two forms, in your own **private** copy.
+
+        **This may be a public page.** Do not name your vendors, agreements or people, and do not paste contract text,
+        register entries or alert analyses. Replace them with invented ones (`AcmeCloud`, `https://acme.example/dpa`).
+        Nothing posted here is legal advice, and posting creates no attorney-client relationship.
+
+        Security problems are not reported here: see the *Report a security vulnerability* link on the previous page.
+        If you are in your own copy and the fault is in the tool, report it at
+        https://github.com/wnallen/terms-drift-monitor/issues so that it can be fixed for everyone.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind of problem
+      options:
+        - Something went wrong (bug)
+        - The instructions are unclear or wrong
+        - Suggestion
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you got instead. For a suggestion, what you would like and why.
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where it showed up
+      multiple: true
+      options:
+        - Daily check (detecting a change)
+        - Agent review or an alert
+        - Deadlines or clocks
+        - The Docket page
+        - Slack or email notices
+        - The forms (watch a document, log a notice)
+        - Setup or hardening
+        - Somewhere else
+  - type: textarea
+    id: log
+    attributes:
+      label: Error text or run log
+      description: Optional. Paste only the lines that show the error, with vendor names, links and addresses removed.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Optional. The commit of this template your copy was made from or last updated to, if you know it.
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: Before you submit
+      options:
+        - label: Nothing above identifies a real vendor, agreement or person, or quotes contract text.
+          required: true
