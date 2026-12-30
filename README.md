@@ -172,7 +172,7 @@ Design choices worth knowing:
 | `alerts/<id>/<run>/` | daily check + agent | `diff.md` and any `changelog.md` (check); `analysis.md` (agent). |
 | `runs/pending/` | daily check | Queue of detected changes awaiting review. Empty when everything is reviewed. |
 | `runs/` | agent | One report per review session. |
-| `.github/ISSUE_TEMPLATE/` | you | The two forms. |
+| `.github/ISSUE_TEMPLATE/` | you | The two forms, and a third for reporting a problem with the monitor itself. |
 | `.github/workflows/` | you | `daily-check` (detect), `file-alerts` (file the issue for each reviewed alert and deliver it), `notify-on-alert` (deliver an alert issue a person opens), `intake` (forms → PRs), `dashboard` (build the Docket), `ci`, `protected-paths-guard` (tripwire), `hold` (the gate before any job that runs scripts with secrets), `send-notice` (the sender; runs no repository code), `test-notice` (check your Slack/email secrets). `daily-check` run by hand with **drill** ticked simulates a change end to end (`docs/drill.md`). |
 | `.claude/skills/terms-drift-monitor-run/` | you (via PR) | The review methodology the agent follows. |
 | `agent/` | you | Agent, environment, and deployment definitions. |
