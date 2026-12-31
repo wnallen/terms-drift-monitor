@@ -217,6 +217,29 @@ class Helpers(unittest.TestCase):
         self.assertTrue(all(len(part.encode("utf-8")) <= 75 for part in folded))
         self.assertEqual("".join(p[1:] if i else p for i, p in enumerate(folded)), "SUMMARY:" + "é" * 80)
 
+    def test_repo_url_must_be_plain_before_it_reaches_the_bookmarklet(self) -> None:
+        root = Path(__file__).resolve().parent
+        for good in (
+            "https://github.com/your-org/terms-drift-monitor",
+            "https://github.com/your-org/terms-drift-monitor/",
+            "https://ghe.example.com:8443/Team_1/repo.name",
+        ):
+            info = dashboard.repo_info(root, good)
+            assert info is not None, good
+            self.assertEqual(info["url"], good.rstrip("/"))
+        for bad in (
+            "http://github.com/o/r",
+            "https://github.com",
+            "https://github.com/o/r%22+alert(1)+%22",
+            'https://github.com/o/r"',
+            "https://github.com/o/r?x=1",
+            "https://github.com/o/r#x",
+            "https://github.com/o/r\nx",
+            "https://user@github.com/o/r",
+            "javascript:alert(1)",
+        ):
+            self.assertIsNone(dashboard.repo_info(root, bad), bad)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -32,6 +32,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import sys
 import tempfile
 import webbrowser
@@ -90,6 +91,12 @@ def _read(path: Path, limit: int) -> str | None:
         return None
 
 
+# The page writes this URL into a javascript: bookmarklet, which the browser percent-decodes
+# before running it: a "%22" would close the string it sits in. So only plain host and path
+# characters pass, and anything else hides the links rather than reaching the page.
+_REPO_URL = re.compile(r"https://[A-Za-z0-9.-]+(?::\d+)?(?:/[A-Za-z0-9._-]+)+")
+
+
 def repo_info(root: Path, override: str | None) -> dict[str, str] | None:
     """Where the issue forms and file links live. None when it cannot be told (links are then hidden)."""
     url = override
@@ -100,9 +107,10 @@ def repo_info(root: Path, override: str | None) -> dict[str, str] | None:
         else:
             slug = check.repo_slug(root)
             url = f"https://github.com/{slug}" if slug else None
-    if not url or not url.startswith("https://"):
+    url = (url or "").rstrip("/")
+    if not _REPO_URL.fullmatch(url):
         return None
-    return {"url": url.rstrip("/"), "branch": os.environ.get("DASHBOARD_BRANCH") or "HEAD"}
+    return {"url": url, "branch": os.environ.get("DASHBOARD_BRANCH") or "HEAD"}
 
 
 def change_stats(old: str, new: str) -> dict[str, Any] | None:
