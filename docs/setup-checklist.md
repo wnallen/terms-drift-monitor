@@ -66,6 +66,10 @@ reasoning.
       organization as **Resource owner**, scoped to **this repository only**, with
       **Contents: Read and write** — and nothing else (no Issues, Workflows, Pull
       requests or Administration).
+      Why nothing else: with **Actions** the agent could release its own hold, with
+      **Issues** it could close the SECURITY issue the hold looks for, and with **Workflows**
+      it could rewrite the checks themselves. `setup.py` refuses a token that carries
+      Actions or Issues; Workflows cannot be tested for, so check it here.
 - [ ] As yourself, **approve that token**: *organization → Settings → Personal access
       tokens → Pending requests*. Organizations require this by default, and until it is
       approved the token cannot reach the repository. (Tokens created by an organization

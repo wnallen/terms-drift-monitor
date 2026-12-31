@@ -115,6 +115,55 @@ def token_owner(pat: str, api: Call = call) -> str | None:
     return str(user["login"]) if status == 200 and isinstance(user, dict) and user.get("login") else None
 
 
+# What the agent's token must NOT carry, and why. A fine-grained token cannot be asked what
+# it holds, so each is probed with a read that only that permission allows.
+SCOPE_PROBES = (
+    (
+        "Actions",
+        "actions/runs?per_page=1",
+        'with Actions write it can start daily-check with "reviewed" ticked and release its own hold',
+    ),
+    (
+        "Issues",
+        "issues?per_page=1",
+        "with Issues write it can close or bury the SECURITY issue the hold looks for",
+    ),
+)
+
+
+def token_scope(slug: str, pat: str, private: object, api: Call = call) -> list[Finding]:
+    """Does the agent's token carry more than Contents? Probed, because GitHub does not list a token's permissions."""
+    if private is not True:
+        return [
+            Finding(
+                WARN,
+                "the agent's token could not be checked for extra permissions: this repository is not private, so "
+                "GitHub answers these reads for any token. Confirm in the token's settings that it carries "
+                "Contents: Read and write and nothing else",
+            )
+        ]
+    out: list[Finding] = []
+    unknown: list[str] = []
+    for name, path, why in SCOPE_PROBES:
+        status, _ = api(pat, "GET", f"/repos/{slug}/{path}", None)
+        if status == 200:
+            out.append(
+                Finding(
+                    FAIL,
+                    f"the agent's token carries the {name} permission: {why}. Reissue it with Contents: Read and "
+                    "write and nothing else (docs/setup-checklist.md, step 2)",
+                )
+            )
+        elif status not in (403, 404):
+            unknown.append(f"{name} ({status})")
+    if unknown:
+        out.append(Finding(WARN, f"the agent's token could not be checked for: {', '.join(unknown)}. Run again"))
+    if not out:
+        # Workflows is write-only and has no read to probe: that one stays a matter of the token's settings.
+        out.append(Finding(OK, "the agent's token carries neither Actions nor Issues permission"))
+    return out
+
+
 def verify(slug: str, pat: str, admin: str | None = None, api: Call = call) -> list[Finding]:
     """Is the agent's token a separate, write-only account, and is the repository set up to hold it to its lane?"""
     out: list[Finding] = []
@@ -137,7 +186,8 @@ def verify(slug: str, pat: str, admin: str | None = None, api: Call = call) -> l
             )
         )
     else:
-        out.append(Finding(OK, f"the agent's token belongs to {login}, with Write access only"))
+        out.append(Finding(OK, f"the agent's token belongs to {login}, whose role here is Write only"))
+    out += token_scope(slug, pat, repo.get("private"), api)
 
     reader = admin or pat
     status, var = api(reader, "GET", f"/repos/{slug}/actions/variables/{VARIABLE}", None)
