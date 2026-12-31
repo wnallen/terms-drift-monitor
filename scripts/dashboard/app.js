@@ -1043,7 +1043,9 @@
         h("div.row", { css: "margin-top:8px" }, link("Open the form, filled in ↗", watchUrl({ title: "[Watch] " + party, counterparty: party, url: u.href, type: FORM_TYPE[type], format: u.pathname.toLowerCase().endsWith(".pdf") ? "PDF" : "Web page" }), "btn primary") || h("span.muted", "The repository link is unknown, so the form cannot be opened from here."))));
     };
     // 2. bookmarklet
-    const bm = repo ? `javascript:(()=>{const d=document,l=location;open(${JSON.stringify(repo.url + "/issues/new?template=add-watch.yml")}+'&title='+encodeURIComponent('[Watch] '+d.title)+'&url='+encodeURIComponent(l.href)+'&counterparty='+encodeURIComponent(l.hostname.replace(/^www\\./,'')))})()` : null;
+    // The same shape repo_info() in dashboard.py accepts, checked again here: a javascript: URL is
+    // percent-decoded before it runs, so a % or a quote in the address would break out of the string.
+    const bm = repo && /^https:\/\/[A-Za-z0-9.-]+(?::\d+)?(?:\/[A-Za-z0-9._-]+)+$/.test(repo.url) ? `javascript:(()=>{const d=document,l=location;open(${JSON.stringify(repo.url + "/issues/new?template=add-watch.yml")}+'&title='+encodeURIComponent('[Watch] '+d.title)+'&url='+encodeURIComponent(l.href)+'&counterparty='+encodeURIComponent(l.hostname.replace(/^www\\./,'')))})()` : null;
     // 3. calculator
     const calcOut = h("div.result", "Pick a right and the date the clock started.");
     const rights = live.flatMap((w) => w.rights.filter((r) => r.window_days != null).map((r) => ({ w, r })));
