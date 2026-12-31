@@ -1157,7 +1157,10 @@ class HardenTests(unittest.TestCase):
         ruleset = {**harden.load_ruleset(), "id": 7, "source_type": "Repository", "source": self.SLUG}
         world: dict[str, tuple[int, Any]] = {
             "GET /user": (200, {"login": "ourco-bot"}),
-            f"GET /repos/{self.SLUG}": (200, {"permissions": {"admin": False, "maintain": False, "push": True}}),
+            f"GET /repos/{self.SLUG}": (
+                200,
+                {"private": True, "permissions": {"admin": False, "maintain": False, "push": True}},
+            ),
             f"GET /repos/{self.SLUG}/actions/variables/MONITOR_ACTORS": (200, {"value": "ourco-bot"}),
             f"GET /repos/{self.SLUG}/rulesets": (200, [ruleset]),
             f"GET /repos/{self.SLUG}/rulesets/7": (200, ruleset),
@@ -1175,10 +1178,10 @@ class HardenTests(unittest.TestCase):
         return [f.level for f in harden.verify(self.SLUG, "pat", "admin", self.api(**over))]
 
     def test_a_machine_account_with_the_variable_and_ruleset_passes(self) -> None:
-        self.assertEqual(self.levels(), ["ok", "ok", "ok"])
+        self.assertEqual(self.levels(), ["ok", "ok", "ok", "ok"])
 
     def test_a_token_from_an_admin_account_fails(self) -> None:
-        perms = {"permissions": {"admin": True, "maintain": True, "push": True}}
+        perms = {"private": True, "permissions": {"admin": True, "maintain": True, "push": True}}
         self.assertEqual(self.levels(**{f"GET_/repos/{self.SLUG}": (200, perms)})[0], "FAIL")
 
     def test_missing_variable_fails_and_missing_ruleset_only_warns(self) -> None:
@@ -1188,13 +1191,30 @@ class HardenTests(unittest.TestCase):
                 f"GET_/repos/{self.SLUG}/rulesets": (403, {"message": "Upgrade to GitHub Pro"}),
             }
         )
-        self.assertEqual(out, ["ok", "FAIL", "warn"])
+        self.assertEqual(out, ["ok", "ok", "FAIL", "warn"])
 
     def test_a_variable_that_cannot_be_read_is_a_failure_not_a_warning(self) -> None:
         # The agent's own token gets 403 here. Provisioning on "probably set" leaves the tripwire
         # unable to tell the agent from a person, and lets the agent's account use the intake form.
         out = self.levels(**{f"GET_/repos/{self.SLUG}/actions/variables/MONITOR_ACTORS": (403, {})})
-        self.assertEqual(out[1], "FAIL")
+        self.assertEqual(out[2], "FAIL")
+
+    def test_a_token_that_can_read_actions_or_issues_fails(self) -> None:
+        # Contents-only gets 403 on both. Actions write would let the agent release its own hold.
+        for path in ("actions/runs", "issues"):
+            out = self.levels(**{f"GET_/repos/{self.SLUG}/{path}": (200, [])})
+            self.assertEqual(out, ["ok", "FAIL", "ok", "ok"], path)
+
+    def test_a_refused_probe_passes_and_an_unanswered_one_only_warns(self) -> None:
+        refused = (403, {"message": "Resource not accessible by personal access token"})
+        self.assertEqual(self.levels(**{f"GET_/repos/{self.SLUG}/issues": refused})[1], "ok")
+        self.assertEqual(self.levels(**{f"GET_/repos/{self.SLUG}/issues": (502, {})})[1], "warn")
+
+    def test_a_public_repository_cannot_be_probed_and_says_so(self) -> None:
+        perms = {"private": False, "permissions": {"admin": False, "maintain": False, "push": True}}
+        out = self.levels(**{f"GET_/repos/{self.SLUG}": (200, perms)})
+        self.assertEqual(out[1], "warn")
+        self.assertFalse([c for c in self.calls if c[1].endswith("per_page=1")])
 
     def test_harden_sets_the_variable_and_reports_a_plan_without_rulesets(self) -> None:
         api = self.api(
